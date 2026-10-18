@@ -345,6 +345,11 @@
   background-color: rgba(255, 255, 255, 0.06);
 }
 
+/* 过期行悬浮：深色玻璃上加一层更明显的玫瑰色 */
+:root[data-style="glass"] .table tbody tr.is-expired:hover td {
+  background-color: rgba(253, 164, 175, 0.22);
+}
+
 :root[data-style="glass"] .table tbody tr.is-selected td {
   background-color: var(--accent-subtle);
 }

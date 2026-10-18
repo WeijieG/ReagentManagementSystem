@@ -87,6 +87,27 @@
   color: var(--out-fg);
 }
 
+/* 明亮/暗夜/科技/灵动：出入库按钮不再铺整块绿/红底，
+   改为主题底色 + 语义色描边、文字和图标。
+   悬停/按下仍然填充语义色，规则放在下面，靠书写顺序覆盖这里。 */
+:root[data-style="bright"] .btn-in,
+:root[data-style="night"] .btn-in,
+:root[data-style="tech"] .btn-in,
+:root[data-style="vivid"] .btn-in {
+  background-color: transparent;
+  border-color: var(--in-border);
+  color: var(--in-fg);
+}
+
+:root[data-style="bright"] .btn-out,
+:root[data-style="night"] .btn-out,
+:root[data-style="tech"] .btn-out,
+:root[data-style="vivid"] .btn-out {
+  background-color: transparent;
+  border-color: var(--out-border);
+  color: var(--out-fg);
+}
+
 .btn-in:hover:not(:disabled),
 .btn-in:active:not(:disabled) {
   background-color: var(--in-fg);
@@ -599,7 +620,11 @@
   color: var(--expiry-expired-fg);
 }
 
-.table tbody tr.is-expired:hover td {
+/* 过期行悬浮必须压过各皮肤自己的 tr:hover 规则。
+   皮肤的选择器通常带 :root+[data-style]，权重是 (0,4,3)；
+   这里额外带上 [data-theme] 把权重提到 (0,5,3)，否则
+   浅色/深色皮肤会把红底覆盖成普通的悬停底色。 */
+:root[data-theme] .table tbody tr.is-expired:hover td {
   background-color: var(--expiry-expired-bg);
 }
 

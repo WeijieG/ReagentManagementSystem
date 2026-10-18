@@ -16,6 +16,17 @@ window.RMS.screens = window.RMS.screens || {};
     template: [
       '<div class="page page-narrow">',
 
+      /* 设置是独立页面，给一个明确的返回入口，不必再点侧栏 */
+      '  <div class="page-toolbar">',
+      '    <button class="btn btn-sm" title="返回概览" @click="goBack">',
+      '      <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">',
+      '        <path d="M19 12H5"></path>',
+      '        <path d="M12 19l-7-7 7-7"></path>',
+      '      </svg>',
+      '      返回概览',
+      '    </button>',
+      '  </div>',
+
       /* 导入后必须重启才生效 —— 当前连接里读的还是旧库 */
       '  <div v-if="needRestart" class="card" style="margin-bottom:20px;border-color:var(--warning)">',
       '    <div class="card-body" style="display:flex;align-items:center">',
@@ -235,6 +246,8 @@ window.RMS.screens = window.RMS.screens || {};
       });
     },
     methods: {
+      goBack: function () { RMS.router.go('dashboard'); },
+
       setStyle: function (style) { RMS.setStyle(style); },
 
       /* ---------- 快捷键录入 ---------- */

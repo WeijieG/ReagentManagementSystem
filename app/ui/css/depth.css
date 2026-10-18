@@ -310,6 +310,11 @@
   background-color: #FFFFFF;
 }
 
+/* 过期行悬浮：冷灰底上用偏暖的粉红，纵深感里带出警示 */
+:root[data-style="depth"] .table tbody tr.is-expired:hover td {
+  background-color: #F3DCD6;
+}
+
 :root[data-style="depth"] .table tbody tr.is-selected td {
   background-color: var(--accent-subtle);
 }

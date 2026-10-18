@@ -270,11 +270,14 @@
   color: var(--text-inverse);
 }
 
+/* 出库按钮静止时是中性浮起卡片，悬停如果只从米白变成纯白，
+   几乎看不出来。这里和入库按钮对称：填充陶土红，文字反白。 */
 :root[data-style="soft"] .btn-out:hover:not(:disabled),
 :root[data-style="soft"] .btn-out:active:not(:disabled) {
   border-color: transparent;
-  background-color: #FFFFFF;
-  color: var(--text-primary);
+  background-color: var(--out-fg);
+  color: var(--text-inverse);
+  box-shadow: 0 4px 14px rgba(164, 81, 63, 0.24);
 }
 
 :root[data-style="soft"] .btn-danger {
@@ -356,6 +359,11 @@
 
 :root[data-style="soft"] .table tbody tr:hover td {
   background-color: rgba(255, 255, 255, 0.55);
+}
+
+/* 过期行悬浮：用比徽章底色更深一档的暖粉，避免和米白底混在一起 */
+:root[data-style="soft"] .table tbody tr.is-expired:hover td {
+  background-color: #F3DDD6;
 }
 
 :root[data-style="soft"] .table tbody tr.is-selected td {

@@ -325,6 +325,11 @@
   background-color: var(--bg-surface-2);
 }
 
+/* 过期行悬浮：纸张底色上压一层旧纸般的暗粉 */
+:root[data-style="paper"] .table tbody tr.is-expired:hover td {
+  background-color: #F1DCD3;
+}
+
 :root[data-style="paper"] .table tbody tr.is-selected td {
   background-color: var(--accent-subtle);
 }
