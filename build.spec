@@ -83,7 +83,6 @@ a = Analysis(
         'PyQt5.QtPrintSupport',
         # 业务依赖
         'openpyxl', 'openpyxl.styles', 'openpyxl.utils',
-        'requests', 'urllib3', 'certifi', 'idna', 'charset_normalizer',
     ],
     hookspath=[],
     hooksconfig={},

@@ -5,7 +5,7 @@
 统一约定：入参是 payload 字典，返回可 JSON 化的数据；需要报错时抛 BridgeError。
 """
 
-from .. import paths
+from .. import compat, paths
 from ..bridge import BridgeError, ErrorCode
 from ..core import gs1, integrity, text
 
@@ -42,40 +42,6 @@ def _expiry_state(days_left):
     return "ok"
 
 
-# 网络组件自检只做一次，结果缓存在这里
-_NETWORK_CHECK = {"done": False, "ok": True, "error": ""}
-
-
-def check_network_components():
-    """检查网络组件是否可用。
-
-    `requests` 已经改成按需导入，所以即使这里的 socket 坏了，主程序照样能用，
-    只是"检查更新"会用不了。此时写一份诊断报告，用户可以直接发回来。
-    """
-    if _NETWORK_CHECK["done"]:
-        return _NETWORK_CHECK["ok"], _NETWORK_CHECK["error"]
-
-    _NETWORK_CHECK["done"] = True
-    try:
-        import socket  # noqa: F401
-        import ssl      # noqa: F401
-        _NETWORK_CHECK["ok"] = True
-    except Exception as e:
-        _NETWORK_CHECK["ok"] = False
-        _NETWORK_CHECK["error"] = f"{type(e).__name__}: {e}"
-        try:
-            from ..core import diagnostics
-            diagnostics.write_report(
-                "网络组件（socket / ssl）不可用。\n"
-                "影响范围：仅「检查更新」功能，库存与出入库不受影响。",
-                diagnostics.collect_diagnostics(),
-                filename="network-error.txt",
-            )
-        except Exception:
-            pass
-    return _NETWORK_CHECK["ok"], _NETWORK_CHECK["error"]
-
-
 def build_query_handlers(ctx):
     db = ctx.db
 
@@ -85,13 +51,19 @@ def build_query_handlers(ctx):
     def app_bootstrap(payload):
         report = getattr(ctx, "db_report", None) or {}
         remaining = report.get("remaining") or []
-        net_ok, net_err = check_network_components()
         return {
             "version": ctx.version,
             "dbPath": paths.DB_FILE,
             "disclaimerAccepted": integrity.is_disclaimer_accepted(),
             "style": integrity.get_ui_style(),
             "shortcuts": integrity.get_shortcuts(),
+            # 前端据此决定实际动效等级。auto 时，Win7/软件渲染/低配机器上
+            # 会给较重的皮肤自动降到「低级」。
+            "renderMode": integrity.get_render_mode(),
+            "motionLevel": integrity.get_motion_level(),
+            "scale": integrity.get_ui_scale(),
+            "performanceMode": integrity.get_performance_mode(),  # 兼容旧前端
+            "win7": compat.is_windows_7(),
             "pageSizes": [20, 50, 100, 200],
             "maxPageSize": MAX_PAGE_SIZE,
             # 老库可能带着修不了的外键违例进来，只读可用但写入那些行会报错，
@@ -101,9 +73,6 @@ def build_query_handlers(ctx):
                 {"table": row[0], "rowId": row[1], "parent": row[2]}
                 for row in remaining
             ],
-            # 网络组件不可用时，更新功能会失效，要在界面上说清楚
-            "networkOk": net_ok,
-            "networkError": net_err,
         }
 
     # ------------------------------------------------------------------
@@ -145,6 +114,7 @@ def build_query_handlers(ctx):
                 "expiryDate": row[4],
                 "quantity": row[5],
                 "gtin": row[6] or "",
+                "remark": row[7] or "",
                 "daysLeft": days_left,
                 "state": _expiry_state(days_left),
             })
@@ -190,6 +160,7 @@ def build_query_handlers(ctx):
             "quantity": row[5],
             "operator": row[6] or "",
             "remaining": row[7],
+            "remark": row[8] or "",
         } for row in rows]
 
         pages = max(1, (total + page_size - 1) // page_size)
@@ -201,6 +172,10 @@ def build_query_handlers(ctx):
     # ------------------------------------------------------------------
     def names_list(payload):
         names = db.get_reagent_names()
+        # 出入库抽屉只要名称，不需要 GTIN。名称多时能省掉一半左右的
+        # JSON 体积和过桥时间。
+        if payload.get("namesOnly"):
+            return {"names": names}
         bindings = db.get_gtin_bindings()
         return {
             "rows": [

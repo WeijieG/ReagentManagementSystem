@@ -38,274 +38,78 @@ window.RMS.components = window.RMS.components || {};
   /* ============================================================
      系统时钟
      ------------------------------------------------------------
-     业务时间优先使用网络时间，断网时回退本机时间。顶栏常驻一个
-     时钟，方便第一时间发现电脑日期/时间不对。
-
-     网络校时见 app/handlers/timecheck.py；断网时弹窗提醒，本机时间
-     与网络时间相差过大时也会提醒用户校正系统时钟。
+     程序完全离线，业务时间一律取本机时间。顶栏常驻一个时钟，
+     方便第一时间发现电脑日期/时间不对，避免出入库记录错日期。
+     年份明显不合理时标黄提醒。
      ============================================================ */
   var WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  var TIME_RECHECK_MS = 30 * 60 * 1000;   // 每 30 分钟重新校一次
 
   components['ui-clock'] = {
     template: [
       '<div class="topbar-clock" :class="{ \'is-suspect\': suspect }" :title="title">',
-      '  <span class="topbar-clock-source" :class="sourceClass">{{ sourceLabel }}</span>',
       '  <span class="topbar-clock-date">{{ dateText }}</span>',
       '  <span class="topbar-clock-week">{{ weekText }}</span>',
       '  <span class="topbar-clock-time">{{ timeText }}</span>',
       '</div>',
-      /* 校时失败/偏差过大时的提示。ui-modal 已全局注册。 */
-      '<ui-modal v-if="warn" :title="warn.title" @close="warn = null">',
-      '  <div class="time-warn-text">{{ warn.text }}</div>',
-      '  <div v-if="warn.detail" class="time-warn-detail">',
-      '    <button type="button" class="link-btn" @click="showDetail = !showDetail">',
-      '      {{ showDetail ? "收起技术详情" : "查看技术详情" }}</button>',
-      '    <div v-if="showDetail" class="mono">{{ warn.detail }}</div>',
-      '  </div>',
-      '  <template #footer>',
-      '    <button class="btn btn-primary" @click="warn = null">我知道了</button>',
-      '  </template>',
-      '</ui-modal>',
     ].join(''),
     data: function () {
-      return {
-        now: new Date(),
-        timer: null,
-        recheckTimer: null,
-        checkTimeout: null,
-        // 网络时间基准：上次校时的网络毫秒数 + 当时的单调时钟读数
-        networkBaseMs: 0,
-        perfBaseMs: 0,
-        lastWallMs: Date.now(),
-        lastPerfMs: null,
-        // checking：正在请求网络时间；network：已用网络时间；local：断网回退
-        syncState: 'checking',
-        offsetMs: 0,
-        offsetSeconds: 0,
-        warnThresholdSeconds: 120,
-        netSource: '',
-        netError: '',
-        lastCheckAt: 0,
-        networkWarned: false,
-        offsetWarned: false,
-        warn: null,
-        showDetail: false,
-      };
+      return { now: new Date(), timer: null };
     },
     computed: {
-      /* 联网时按网络基准 + 单调时钟推进，断网时就是本机时间。
-         这样用户中途修改系统时间也不会让显示跳错。 */
-      displayNow: function () {
-        if (this.syncState === 'network' && this.networkBaseMs) {
-          var perf = (window.performance && window.performance.now)
-            ? window.performance.now() : null;
-          if (perf !== null && this.perfBaseMs) {
-            return new Date(this.networkBaseMs + (perf - this.perfBaseMs));
-          }
-          return new Date(this.now.getTime() + this.offsetMs);
-        }
-        return this.now;
-      },
-      valid: function () { return !isNaN(this.displayNow.getTime()); },
+      valid: function () { return !isNaN(this.now.getTime()); },
       dateText: function () {
         if (!this.valid) { return '------ -- --'; }
         return [
-          this.displayNow.getFullYear(),
-          pad2(this.displayNow.getMonth() + 1),
-          pad2(this.displayNow.getDate()),
+          this.now.getFullYear(),
+          pad2(this.now.getMonth() + 1),
+          pad2(this.now.getDate()),
         ].join('-');
       },
       weekText: function () {
-        return this.valid ? WEEKDAYS[this.displayNow.getDay()] : '--';
+        return this.valid ? WEEKDAYS[this.now.getDay()] : '--';
       },
       timeText: function () {
         if (!this.valid) { return '--:--:--'; }
         return [
-          pad2(this.displayNow.getHours()),
-          pad2(this.displayNow.getMinutes()),
-          pad2(this.displayNow.getSeconds()),
+          pad2(this.now.getHours()),
+          pad2(this.now.getMinutes()),
+          pad2(this.now.getSeconds()),
         ].join(':');
-      },
-      sourceLabel: function () {
-        if (this.syncState === 'checking') { return '校时'; }
-        return this.syncState === 'network' ? '网络' : '本机';
-      },
-      sourceClass: function () {
-        return {
-          'is-checking': this.syncState === 'checking',
-          'is-network': this.syncState === 'network',
-          'is-local': this.syncState === 'local',
-        };
       },
       suspect: function () {
         if (!this.valid) { return true; }
-        // 断网回退到本机时间：提醒用户自己确认时间是否正确
-        if (this.syncState === 'local') { return true; }
-        // 本机年份明显不合理（刚装机没设时间、CMOS 电池没电等）
+        // 明显不合理的年份（刚装机没设时间、CMOS 电池没电等）
         var year = this.now.getFullYear();
-        if (year < 2000 || year > 2100) { return true; }
-        // 网络时间正常，但本机时间跑偏：出入库记录仍会写错日期
-        return this.syncState === 'network'
-          && Math.abs(this.offsetSeconds) >= this.warnThresholdSeconds;
+        return year < 2000 || year > 2100;
       },
       title: function () {
-        if (this.syncState === 'checking') { return '正在校验网络时间…'; }
-        if (this.syncState === 'local') {
-          return '未能获取网络时间，当前显示本机时间；请确认电脑日期与时间是否正确';
+        if (this.suspect) {
+          return '系统时间可能异常，请检查电脑的日期与时间设置';
         }
-        if (Math.abs(this.offsetSeconds) >= this.warnThresholdSeconds) {
-          return '本机时间与网络时间相差约 '
-            + humanizeSeconds(this.offsetSeconds) + '，请校正电脑时间';
-        }
-        var host = (this.netSource || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
-        return '已使用网络时间' + (host ? '（' + host + '）' : '');
+        return '当前系统时间';
       },
     },
     methods: {
-      refresh: function () {
-        var wall = Date.now();
-        var perf = (window.performance && window.performance.now)
-          ? window.performance.now() : null;
-
-        // 两次 tick 之间本机时钟被手动改动：网络基准仍有效，
-        // 显示继续按单调时钟推进，同时立即重新校时确认。
-        if (perf !== null && this.lastPerfMs !== null) {
-          var expected = this.lastWallMs + (perf - this.lastPerfMs);
-          if (Math.abs(wall - expected) > 5000) {
-            this.now = new Date(wall);
-            this.lastWallMs = wall;
-            this.lastPerfMs = perf;
-            this.requestTimeCheck();
-            return;
-          }
-        }
-
-        this.lastWallMs = wall;
-        this.lastPerfMs = perf;
-        this.now = new Date(wall);
-      },
-
-      requestTimeCheck: function () {
-        var self = this;
-        if (this.checkTimeout) { clearTimeout(this.checkTimeout); }
-        // 兜底：后台线程即使被 DNS 卡住，界面也不会一直停在“校时”
-        this.checkTimeout = setTimeout(function () {
-          if (self.syncState === 'checking') {
-            self.applyTimeResult({ networkOk: false, error: '网络校时请求超时' });
-          }
-        }, 12000);
-
-        RMS.bridge.call('time.check').catch(function (err) {
-          // 桥本身出错时也按“拿不到网络时间”处理
-          self.applyTimeResult({ networkOk: false, error: err.message });
-        });
-      },
-
-      applyTimeResult: function (data) {
-        data = data || {};
-        if (this.checkTimeout) {
-          clearTimeout(this.checkTimeout);
-          this.checkTimeout = null;
-        }
-        this.lastCheckAt = Date.now();
-        this.warnThresholdSeconds = data.warnThresholdSeconds || 120;
-
-        if (data.networkOk && data.networkEpochMs) {
-          this.syncState = 'network';
-          this.offsetMs = data.networkEpochMs - (data.systemEpochMs || 0);
-          this.networkBaseMs = data.networkEpochMs;
-          this.perfBaseMs = (window.performance && window.performance.now)
-            ? window.performance.now() : 0;
-          this.offsetSeconds = data.offsetSeconds || 0;
-          this.netSource = data.source || '';
-          this.netError = '';
-
-          if (Math.abs(this.offsetSeconds) >= this.warnThresholdSeconds
-              && !this.offsetWarned) {
-            this.offsetWarned = true;
-            this.showDetail = false;
-            this.warn = {
-              title: '系统时间需要校正',
-              text: '本机时间与网络时间相差约 '
-                + humanizeSeconds(this.offsetSeconds) + '。\n\n'
-                + '网络时间：' + (data.networkTime || '—') + '\n'
-                + '本机时间：' + (data.systemTime || '—') + '\n\n'
-                + '出入库记录会自动使用网络时间，但仍建议在 Windows 的'
-                + '“日期和时间”设置中校正系统时间，否则其他程序与文件时间会受影响。',
-            };
-          }
-          return;
-        }
-
-        this.syncState = 'local';
-        this.offsetMs = 0;
-        this.offsetSeconds = 0;
-        this.netSource = '';
-        this.netError = data.error || '';
-
-        if (!this.networkWarned) {
-          this.networkWarned = true;
-          this.showDetail = false;
-          this.warn = {
-            title: '网络时间获取失败',
-            text: '未能获取网络时间，当前显示本机系统时间。\n\n'
-              + '请确认电脑的日期与时间是否正确，否则出入库记录可能记错日期。',
-            detail: this.netError ? shortenText(this.netError, 300) : '',
-          };
-        }
-      },
-
-      onFocusOrVisible: function () {
-        this.refresh();
-        // 最小化期间定时器可能被节流，回到前台时顺手补一次校时
-        if (Date.now() - this.lastCheckAt > TIME_RECHECK_MS) {
-          this.requestTimeCheck();
-        }
-      },
+      refresh: function () { this.now = new Date(); },
     },
     mounted: function () {
       var self = this;
       // 每秒刷新：时间被调整或秒针停住都能马上看出来
-      this.timer = setInterval(this.refresh, 1000);
-      this.recheckTimer = setInterval(function () {
-        self.requestTimeCheck();
-      }, TIME_RECHECK_MS);
-
-      document.addEventListener('visibilitychange', this.onFocusOrVisible);
-      window.addEventListener('focus', this.onFocusOrVisible);
-      RMS.bridge.on('time.synced', this.applyTimeResult);
-
+      this.timer = setInterval(function () { self.now = new Date(); }, 1000);
+      // 窗口最小化时浏览器可能节流定时器，恢复可见/聚焦时立刻刷新
+      document.addEventListener('visibilitychange', this.refresh);
+      window.addEventListener('focus', this.refresh);
       this.refresh();
-      this.requestTimeCheck();
     },
     beforeUnmount: function () {
       if (this.timer) { clearInterval(this.timer); }
-      if (this.recheckTimer) { clearInterval(this.recheckTimer); }
-      if (this.checkTimeout) { clearTimeout(this.checkTimeout); }
-      document.removeEventListener('visibilitychange', this.onFocusOrVisible);
-      window.removeEventListener('focus', this.onFocusOrVisible);
-      // bridge.on 没有对应的 off；时钟是常驻组件，不会反复挂载
+      document.removeEventListener('visibilitychange', this.refresh);
+      window.removeEventListener('focus', this.refresh);
     },
   };
 
   function pad2(n) {
     return n < 10 ? '0' + n : String(n);
-  }
-
-  function humanizeSeconds(seconds) {
-    var total = Math.abs(Math.round(seconds));
-    if (total < 60) { return total + ' 秒'; }
-    var minutes = Math.round(total / 60);
-    if (minutes < 60) { return minutes + ' 分钟'; }
-    var hours = Math.floor(minutes / 60);
-    var rest = minutes % 60;
-    return hours + ' 小时' + (rest ? ' ' + rest + ' 分钟' : '');
-  }
-
-  function shortenText(text, max) {
-    var value = String(text || '').replace(/\s+/g, ' ').trim();
-    return value.length > max ? value.slice(0, max) + '…' : value;
   }
 
   /* ============================================================
@@ -495,6 +299,85 @@ window.RMS.components = window.RMS.components || {};
         this.typed = false;
         this.emitValue(item.batch);
       },
+    },
+  };
+
+  /* ============================================================
+     备注单元格
+     ------------------------------------------------------------
+     表格里只显示前 5 个字 + 省略号；点击后在单元格附近浮出完整
+     备注。透明遮罩铺满全屏，点击空白处关闭，同时挡住底层点击。
+     ============================================================ */
+  components['ui-remark'] = {
+    props: {
+      text: { type: String, default: '' },
+    },
+    template: [
+      '<span class="remark-cell" :class="{ \'is-empty\': !hasText }"',
+      '      :title="hasText ? \'点击查看完整备注\' : \'\'" @click.stop="onClick">',
+      '  {{ preview }}</span>',
+      '<teleport to="body">',
+      '  <div v-if="open" class="remark-pop-layer" @mousedown.self="close">',
+      '    <div class="remark-pop" :style="popStyle">',
+      '      <div class="remark-pop-header">',
+      '        <span>备注</span>',
+      '        <button type="button" class="icon-btn remark-pop-close" @click="close">',
+      '          &times;</button>',
+      '      </div>',
+      '      <div class="remark-pop-body">{{ text }}</div>',
+      '    </div>',
+      '  </div>',
+      '</teleport>',
+    ].join(''),
+    data: function () {
+      return { open: false, popStyle: {} };
+    },
+    computed: {
+      hasText: function () {
+        return !!(this.text && this.text.trim());
+      },
+      preview: function () {
+        var text = (this.text || '').trim();
+        if (!text) { return '—'; }
+        return text.length > 5 ? text.slice(0, 5) + '…' : text;
+      },
+    },
+    methods: {
+      onClick: function (e) {
+        if (!this.hasText) { return; }
+        this.popStyle = this.calcStyle(e.currentTarget);
+        this.open = true;
+        document.addEventListener('keydown', this.onKeydown);
+      },
+      calcStyle: function (el) {
+        var rect = el.getBoundingClientRect();
+        var vw = window.innerWidth || document.documentElement.clientWidth;
+        var vh = window.innerHeight || document.documentElement.clientHeight;
+        var width = Math.min(360, vw - 16);
+        var left = Math.min(Math.max(8, rect.left), vw - width - 8);
+        var maxHeight = 300;
+        var top = rect.bottom + 6;
+        if (top + maxHeight + 8 > vh) {
+          top = Math.max(8, rect.top - maxHeight - 6);
+        }
+        return {
+          left: left + 'px',
+          top: top + 'px',
+          width: width + 'px',
+        };
+      },
+      close: function () {
+        this.open = false;
+        document.removeEventListener('keydown', this.onKeydown);
+      },
+      onKeydown: function (e) {
+        if (e.key !== 'Escape') { return; }
+        e.stopPropagation();
+        this.close();
+      },
+    },
+    beforeUnmount: function () {
+      document.removeEventListener('keydown', this.onKeydown);
     },
   };
 
@@ -718,11 +601,22 @@ window.RMS.components = window.RMS.components || {};
       onScrim: function () {
         if (this.dismissible) { this.$emit('close'); }
       },
+      onKeydown: function (e) {
+        if (e.key !== 'Escape' || !this.dismissible) { return; }
+        // 弹窗优先：阻止 Esc 继续冒泡到页面级的“返回主界面”等处理
+        e.preventDefault();
+        e.stopPropagation();
+        this.close();
+      },
     },
     mounted: function () {
+      document.addEventListener('keydown', this.onKeydown);
       // 打开弹窗时把焦点收进来，避免扫码枪仍打在背景输入框上
       var el = this.$el.querySelector('input, button');
       if (el) { el.focus(); }
+    },
+    beforeUnmount: function () {
+      document.removeEventListener('keydown', this.onKeydown);
     },
   };
 }(window.RMS));

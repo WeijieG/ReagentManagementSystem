@@ -1,0 +1,226 @@
+/* 动效等级。
+ *
+ * 由 <html data-motion="high|medium|low|ultra"> 激活：
+ *   high   高级 —— 在原有皮肤上叠加页面切换、卡片抬升、按钮回弹等动效
+ *   medium 中级 —— 本次优化前的原始观感（本文件不干预）
+ *   low    低级 —— 去掉毛玻璃、跟随滚动的装饰背景、大阴影和非必要动效
+ *   ultra  极低 —— 在低级基础上进一步压平所有渐变、阴影与滤镜
+ *
+ * 「自动」由 js/store.js 解析后落到上面某一档：Win7 / 软件渲染 / 低配机器
+ * 上，明亮与科技保持中级，其余皮肤自动降到低级。
+ *
+ * ⚠️ 本文件必须最后加载：它与皮肤文件的权重相同，靠顺序覆盖。
+ */
+
+/* ============================================================
+   高级动效
+   ============================================================ */
+
+:root[data-motion="high"] .page {
+  animation: motion-page-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes motion-page-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* 统计卡：抬升 + 加深阴影。普通卡片面积大，不跟着抬，避免整页晃动 */
+:root[data-motion="high"] .stat-card {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-motion="high"] .stat-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-2);
+}
+
+/* 按钮：悬停轻抬，按下回弹 */
+:root[data-motion="high"] .btn {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out),
+              color var(--dur-fast) var(--ease-out),
+              box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-motion="high"] .btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2);
+}
+
+:root[data-motion="high"] .btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+/* 导航：悬停侧移，图标轻微放大 */
+:root[data-motion="high"] .nav-item {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color var(--dur-fast) var(--ease-out),
+              color var(--dur-fast) var(--ease-out);
+}
+
+:root[data-motion="high"] .nav-item:hover {
+  transform: translateX(2px);
+}
+
+:root[data-motion="high"] .nav-item-icon {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-motion="high"] .nav-item:hover .nav-item-icon {
+  transform: scale(1.1);
+}
+
+/* 表格行悬停的底色过渡 */
+:root[data-motion="high"] .table tbody td {
+  transition: background-color 120ms var(--ease-out);
+}
+
+/* 弹窗：淡入 + 轻微缩放 */
+:root[data-motion="high"] .modal {
+  animation: motion-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes motion-modal-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 抽屉：比基础版更柔和、稍快的入场 */
+:root[data-motion="high"] .drawer {
+  animation: motion-drawer-in 260ms cubic-bezier(0.22, 1, 0.36, 1) 60ms backwards;
+}
+
+@keyframes motion-drawer-in {
+  from { transform: translateX(100%); }
+  to   { transform: translateX(0); }
+}
+
+/* ============================================================
+   低级动效
+   ------------------------------------------------------------
+   只裁掉「每帧都要重算」的绘制，保留每个皮肤自己的配色、圆角与
+   层次关系。按开销从大到小：
+     1. backdrop-filter 毛玻璃 —— 每次重绘都要做一次大范围模糊
+     2. background-attachment: local 的装饰渐变/纹理 —— 滚动时整层重绘
+     3. 多层大半径 box-shadow、filter: drop-shadow、text-shadow
+     4. 悬停位移与过渡动画 —— 频繁新建/销毁合成层
+   ============================================================ */
+
+:root[data-motion="low"] {
+  /* 阴影统一压成一层很浅的投影。皮肤里直接写死的 rgba 阴影仍在，
+     下面会按选择器覆盖掉。 */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.10);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.14);
+  --shadow-modal: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+/* 1. 滚动背景：不要跟随内容滚动，也不要整块渐变 */
+:root[data-motion="low"] .content {
+  background-image: none !important;
+  background-attachment: scroll !important;
+}
+
+/* 2. 毛玻璃与滤镜 */
+:root[data-motion="low"] .sidebar,
+:root[data-motion="low"] .topbar,
+:root[data-motion="low"] .card,
+:root[data-motion="low"] .stat-card,
+:root[data-motion="low"] .modal,
+:root[data-motion="low"] .drawer,
+:root[data-motion="low"] .combo-menu,
+:root[data-motion="low"] .toast {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-motion="low"] .sidebar-brand-mark,
+:root[data-motion="low"] .topbar-title::before,
+:root[data-motion="low"] .card-title::before,
+:root[data-motion="low"] .modal-title::before {
+  filter: none !important;
+}
+
+/* 3. 阴影与文字光晕 */
+:root[data-motion="low"] .card,
+:root[data-motion="low"] .stat-card,
+:root[data-motion="low"] .btn,
+:root[data-motion="low"] .icon-btn,
+:root[data-motion="low"] .nav-item,
+:root[data-motion="low"] .nav-item.is-active,
+:root[data-motion="low"] .sidebar,
+:root[data-motion="low"] .topbar,
+:root[data-motion="low"] .sidebar-toggle,
+:root[data-motion="low"] .topbar-clock,
+:root[data-motion="low"] .sidebar-brand-mark,
+:root[data-motion="low"] .segmented,
+:root[data-motion="low"] .progress,
+:root[data-motion="low"] .progress-bar,
+:root[data-motion="low"] .modal,
+:root[data-motion="low"] .drawer,
+:root[data-motion="low"] .toast,
+:root[data-motion="low"] .combo-menu,
+:root[data-motion="low"] .scroll-btn {
+  box-shadow: none !important;
+}
+
+:root[data-motion="low"] .stat-value,
+:root[data-motion="low"] .topbar-title,
+:root[data-motion="low"] .card-title,
+:root[data-motion="low"] .modal-title {
+  text-shadow: none !important;
+}
+
+/* 4. 悬停位移：不要为了一次悬停新建合成层 */
+:root[data-motion="low"] .nav-item:hover,
+:root[data-motion="low"] .btn:hover,
+:root[data-motion="low"] .stat-card:hover,
+:root[data-motion="low"] .scroll-btn:hover,
+:root[data-motion="low"] .nav-item:hover .nav-item-icon {
+  transform: none !important;
+}
+
+/* 5. 过渡与关键帧动画 */
+:root[data-motion="low"] *,
+:root[data-motion="low"] *::before,
+:root[data-motion="low"] *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* 加载指示器必须保留，否则用户看不出程序在干活 */
+:root[data-motion="low"] .spinner {
+  animation: spin 0.9s linear infinite !important;
+}
+
+/* ============================================================
+   极低动效
+   ------------------------------------------------------------
+   在低级的基础上，把所有渐变、阴影、滤镜和动效一次性压平。
+   适合老机器、远程桌面或显卡驱动有问题的环境。
+   ============================================================ */
+
+:root[data-motion="ultra"] *,
+:root[data-motion="ultra"] *::before,
+:root[data-motion="ultra"] *::after {
+  background-image: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+
+/* 加载指示器与键盘焦点必须保留 */
+:root[data-motion="ultra"] .spinner {
+  animation: spin 0.9s linear infinite !important;
+}
+
+:root[data-motion="ultra"] .input:focus,
+:root[data-motion="ultra"] .select:focus {
+  box-shadow: 0 0 0 2px var(--accent-ring) !important;
+}

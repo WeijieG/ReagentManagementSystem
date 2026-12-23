@@ -12,6 +12,7 @@
 渲染模式失败的降级见 _resolve_render_mode()。
 """
 
+import configparser
 import os
 import sys
 
@@ -20,13 +21,34 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import paths  # noqa: E402
-from app.core import integrity, updater  # noqa: E402
+from app.core import integrity  # noqa: E402
 
 # ⚠️ 必须在导入 PyQt5 之前。Windows 7 缺 KB2533623 时 os.add_dll_directory
 # 会抛 OSError(WinError 127)，而 PyQt5 只捕获 AttributeError，导致
 # `import PyQt5` 整体失败、程序起不来。详见 app/compat.py。
 from app import compat  # noqa: E402
 compat.apply_all()
+
+
+def _append_chromium_flags(flags):
+    """追加 Chromium 启动参数，保留用户已有的 QTWEBENGINE_CHROMIUM_FLAGS。
+
+    以前软件渲染分支用的是 setdefault：只要外部设置过这个变量，降级参数
+    就整组失效了。改成追加，重复的开关 Chromium 会以后出现的为准。
+    """
+    current = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").strip()
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (current + " " + flags).strip()
+
+
+# 与渲染模式无关：本应用完全离线、只加载 file:// 页面，Chromium 的后台
+# 联网、组件更新、同步、首次运行检查全都用不上，关掉可以少做不少启动工作。
+_COMMON_CHROMIUM_FLAGS = (
+    "--disable-background-networking "
+    "--disable-component-update "
+    "--disable-sync "
+    "--no-first-run "
+    "--no-default-browser-check"
+)
 
 
 def _resolve_render_mode():
@@ -38,9 +60,10 @@ def _resolve_render_mode():
     """
     mode = integrity.get_render_mode()  # 'hardware' | 'software'
 
+    _append_chromium_flags(_COMMON_CHROMIUM_FLAGS)
+
     if mode == "software":
-        os.environ.setdefault(
-            "QTWEBENGINE_CHROMIUM_FLAGS",
+        _append_chromium_flags(
             "--disable-gpu --disable-gpu-compositing "
             "--disable-direct-composition --disable-accelerated-2d-canvas",
         )
@@ -62,10 +85,10 @@ _RENDER_MODE = _resolve_render_mode()
 from PyQt5 import QtCore  # noqa: E402
 QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts)
 
-from PyQt5.QtCore import QUrl  # noqa: E402
+from PyQt5.QtCore import QSettings, QUrl  # noqa: E402
 from PyQt5.QtGui import QIcon  # noqa: E402
 from PyQt5.QtWebEngineWidgets import (  # noqa: E402
-    QWebEngineView, QWebEnginePage, QWebEngineSettings,
+    QWebEngineView, QWebEnginePage, QWebEngineProfile, QWebEngineSettings,
 )
 from PyQt5.QtWebChannel import QWebChannel  # noqa: E402
 from PyQt5.QtWidgets import (  # noqa: E402
@@ -76,6 +99,33 @@ from app.bridge import build_api  # noqa: E402
 from app.handlers import Context, UiHost, build_registry  # noqa: E402
 
 APP_TITLE = "试剂库存管理系统"
+
+
+def read_current_version():
+    """版本号唯一来源：config.ini 的 [Application] version。"""
+    config = configparser.ConfigParser()
+    config.read(paths.CONFIG_FILE, encoding="utf-8")
+    return config.get("Application", "Version", fallback="0.0.0")
+
+
+def _configure_web_profile():
+    """关掉浏览器里用不到的持久化与拼写检查。
+
+    本应用只加载 file:// 页面，HTTP 缓存和 Cookie 一次都用不上；
+    拼写检查则会对每个输入框做后台字典查询。Win7 机械盘 + 老 CPU 上
+    这些都是白白增加的启动与输入开销。
+    """
+    profile = QWebEngineProfile.defaultProfile()
+    try:
+        profile.setHttpCacheType(QWebEngineProfile.NoCache)
+        profile.setPersistentCookiesPolicy(QWebEngineProfile.NoPersistentCookies)
+    except AttributeError:
+        pass
+    try:
+        # Qt 5.8+；更老的版本没有这个方法
+        profile.setSpellCheckEnabled(False)
+    except (AttributeError, TypeError):
+        pass
 
 
 class DebuggablePage(QWebEnginePage):
@@ -111,6 +161,7 @@ class MainWindow(QMainWindow, UiHost):
 
         self.view = QWebEngineView(self)
         self.view.setPage(DebuggablePage(self.view))
+        self.view.setZoomFactor(integrity.get_ui_scale())
         self.setCentralWidget(self.view)
 
         self._configure_web_settings()
@@ -118,7 +169,7 @@ class MainWindow(QMainWindow, UiHost):
         # 先建 api 壳，再用它自己组装 handler —— handler 需要靠 api 推送事件。
         # api / channel 挂在 self 上是刻意的：被 GC 掉会表现为 JS 侧
         # 「unknown object」，且极难排查。
-        version = updater.get_current_version()
+        version = read_current_version()
         self.api = build_api({}, self)
         self.api._handlers = build_registry(Context(
             db=self.db, api=self.api, ui=self, version=version,
@@ -162,6 +213,65 @@ class MainWindow(QMainWindow, UiHost):
         self.view.load(QUrl.fromLocalFile(index))
 
     # ------------------------------------------------------------------
+    # 窗口尺寸记忆
+    # ------------------------------------------------------------------
+    def _window_settings(self):
+        return QSettings(paths.WINDOW_STATE_FILE, QSettings.IniFormat)
+
+    def apply_window_state(self):
+        """恢复上次的窗口尺寸/位置；第一次运行则最大化。
+
+        必须在 show() 之前调用。smoke 测试和截图脚本直接构造 MainWindow，
+        不会走到这里，因此不会受用户上次尺寸的影响。
+        """
+        settings = self._window_settings()
+        geometry = settings.value("geometry")
+        maximized = settings.value("maximized", False, type=bool)
+
+        restored = False
+        if geometry is not None:
+            try:
+                restored = self.restoreGeometry(geometry)
+            except Exception:
+                restored = False
+
+        if not restored:
+            # 没有历史记录（或记录损坏）：默认最大化铺满屏幕
+            self.setWindowState(self.windowState() | QtCore.Qt.WindowMaximized)
+            return
+
+        if maximized:
+            self.setWindowState(self.windowState() | QtCore.Qt.WindowMaximized)
+        else:
+            self._ensure_on_screen()
+
+    def _ensure_on_screen(self):
+        """显示器数量/分辨率变了以后，别把窗口恢复到看不见的地方。"""
+        frame = self.frameGeometry()
+        for screen in QApplication.screens():
+            if screen.availableGeometry().intersects(frame):
+                return
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return
+        geo = screen.availableGeometry()
+        self.move(geo.center().x() - self.width() // 2,
+                  geo.center().y() - self.height() // 2)
+
+    def _save_window_state(self):
+        # 最小化时保存的几何不一定代表用户想要的尺寸，跳过
+        if self.isMinimized():
+            return
+        settings = self._window_settings()
+        settings.setValue("geometry", self.saveGeometry())
+        settings.setValue("maximized", self.isMaximized())
+        settings.sync()
+
+    def closeEvent(self, event):
+        self._save_window_state()
+        super().closeEvent(event)
+
+    # ------------------------------------------------------------------
     # UiHost 实现 —— Web 层做不了的原生交互
     # ------------------------------------------------------------------
     def choose_save_file(self, title, default_name, file_filter):
@@ -184,7 +294,11 @@ class MainWindow(QMainWindow, UiHost):
     def info(self, title, text):
         QMessageBox.information(self, title, text)
 
+    def set_zoom(self, scale):
+        self.view.setZoomFactor(float(scale))
+
     def quit_app(self):
+        self._save_window_state()
         QApplication.quit()
 
 
@@ -200,6 +314,8 @@ def main():
     app.setApplicationName(APP_TITLE)
     if os.path.exists(paths.ICON_PATH):
         app.setWindowIcon(QIcon(paths.ICON_PATH))
+
+    _configure_web_profile()
 
     try:
         from app.core.db import ReagentDatabase
@@ -218,10 +334,8 @@ def main():
         print(f"警告: 仍有 {len(fk_report['remaining'])} 条外键违例，"
               f"涉及的表：{sorted({v[0] for v in fk_report['remaining']})}")
 
-    # 上次更新残留的安装包，启动时清掉
-    updater.cleanup_old_installer()
-
     window = MainWindow(db, db_report=fk_report)
+    window.apply_window_state()
     window.show()
 
     # 打包自检：设 RMS_SMOKE_SHOT=<图片路径> 后，启动完成即截图并退出。

@@ -284,16 +284,22 @@ window.RMS = window.RMS || {};
     },
     mounted: function () {
       window.addEventListener('keydown', this.onGlobalKeydown);
-      window.addEventListener('resize', this.refreshScrollTarget);
+      // resize 事件一秒能来几十次，每次都读 scrollHeight/clientHeight 会强制
+      // 同步布局；合并到停顿后再算一次即可。
+      window.addEventListener('resize', this.onWindowResize);
       // scroll 不冒泡，用捕获阶段监听内容区与表格内部的滚动
       document.addEventListener('scroll', this.onAnyScroll, true);
       this.scheduleScrollRefresh();
     },
     beforeUnmount: function () {
       window.removeEventListener('keydown', this.onGlobalKeydown);
-      window.removeEventListener('resize', this.refreshScrollTarget);
+      window.removeEventListener('resize', this.onWindowResize);
       document.removeEventListener('scroll', this.onAnyScroll, true);
       clearTimeout(this._scrollTimer);
+      clearTimeout(this._scrollTimer2);
+      clearTimeout(this._resizeTimer);
+      clearTimeout(this._targetTimer);
+      if (this._scrollRaf) { cancelAnimationFrame(this._scrollRaf); }
     },
     methods: {
       /* 全局快捷键：Esc 关闭出入库界面；出入库快捷键打开对应抽屉。
@@ -353,8 +359,40 @@ window.RMS = window.RMS || {};
         // 数据是异步加载的，换页后稍等再判断可滚动区域
         var self = this;
         clearTimeout(this._scrollTimer);
+        clearTimeout(this._scrollTimer2);
         this._scrollTimer = setTimeout(function () { self.refreshScrollTarget(); }, 200);
-        setTimeout(function () { self.refreshScrollTarget(); }, 900);
+        this._scrollTimer2 = setTimeout(function () { self.refreshScrollTarget(); }, 900);
+      },
+
+      onWindowResize: function () {
+        var self = this;
+        clearTimeout(this._resizeTimer);
+        this._resizeTimer = setTimeout(function () {
+          self.refreshScrollTarget();
+        }, 120);
+      },
+
+      /* 滚动事件会以每秒几十到上百次的频率触发。更新置顶/置底按钮
+         只需要跟屏幕刷新率同步，合并到一帧里做一次，避免每个事件
+         都去读 scrollHeight 触发同步布局。 */
+      scheduleScrollState: function () {
+        var self = this;
+        if (this._scrollRaf) { return; }
+        this._scrollRaf = requestAnimationFrame(function () {
+          self._scrollRaf = 0;
+          self.updateScrollState();
+        });
+      },
+
+      /* 滚动目标变化的判断要读 DOM、查选择器，代价更高，
+         因此只在滚动停顿后补一次。 */
+      scheduleScrollTargetCheck: function () {
+        var self = this;
+        if (this._targetTimer) { return; }
+        this._targetTimer = setTimeout(function () {
+          self._targetTimer = 0;
+          self.refreshScrollTarget();
+        }, 100);
       },
 
       updateScrollState: function () {
@@ -379,19 +417,25 @@ window.RMS = window.RMS || {};
         if (!isContent && !isTable) { return; }
 
         if (el === this._scrollEl) {
-          this.updateScrollState();
+          this.scheduleScrollState();
           return;
         }
-        // 滚动目标变了（例如换页后表格开始滚动），重新判定一次
-        this.refreshScrollTarget();
+        // 滚动目标变了（例如换页后表格开始滚动），延误一拍再判定
+        this.scheduleScrollTargetCheck();
       },
 
       scrollTo: function (where) {
         var el = this._scrollEl;
         if (!el) { return; }
         var top = where === 'bottom' ? el.scrollHeight : 0;
-        if (el.scrollTo) { el.scrollTo({ top: top, behavior: 'smooth' }); }
-        else { el.scrollTop = top; }
+        // 低级/极低动效下平滑滚动由主线程逐帧重绘，反而更卡，直接跳转。
+        var motion = document.documentElement.getAttribute('data-motion');
+        var instant = motion === 'low' || motion === 'ultra';
+        if (el.scrollTo) {
+          el.scrollTo({ top: top, behavior: instant ? 'auto' : 'smooth' });
+        } else {
+          el.scrollTop = top;
+        }
       },
     },
   };

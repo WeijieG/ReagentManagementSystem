@@ -33,6 +33,10 @@ class ReagentDatabase:
             # 那些级联其实是死条款。这里显式打开。
             # 注意：必须在任何事务之外设置，事务内设置会被忽略。
             self.cursor.execute("PRAGMA foreign_keys = ON")
+            # 记录页用 UNION ALL 合并两张表后再排序，临时 B-tree 放在内存里
+            # 比落盘快得多；16MB 页缓存则能减少机械盘上的重复读。
+            self.cursor.execute("PRAGMA temp_store = MEMORY")
+            self.cursor.execute("PRAGMA cache_size = -16000")
             self.create_tables()
         except sqlite3.Error as e:
             raise DatabaseError(
@@ -77,6 +81,7 @@ class ReagentDatabase:
                 operator TEXT,
                 gtin TEXT,
                 remaining_quantity INTEGER NOT NULL,
+                remark TEXT,
                 FOREIGN KEY (reagent_id) REFERENCES reagents (id)
             )
         ''')
@@ -93,10 +98,48 @@ class ReagentDatabase:
                 operator TEXT,
                 gtin TEXT,
                 remaining_quantity INTEGER NOT NULL,
+                remark TEXT,
                 FOREIGN KEY (reagent_id) REFERENCES reagents (id)
             )
         ''')
+
+        # 老库升级：remark 是后加的列，CREATE TABLE IF NOT EXISTS 不会补。
+        self._ensure_column("inbound", "remark", "TEXT")
+        self._ensure_column("outbound", "remark", "TEXT")
+
+        # 查询用索引。reagents 上的 UNIQUE(name, batch) 自带 (name, batch)
+        # 前缀索引，能覆盖 name 与 name+batch 查询；这里补上单独按批号、
+        # 有效期以及记录表按名称/日期过滤/排序时用得到的索引。
+        # 老库第一次启动会多花几十毫秒建索引，之后 IF NOT EXISTS 直接跳过。
+        self.cursor.executescript('''
+            CREATE INDEX IF NOT EXISTS idx_reagents_batch
+                ON reagents(batch);
+            CREATE INDEX IF NOT EXISTS idx_reagents_expiry
+                ON reagents(expiry_date);
+
+            CREATE INDEX IF NOT EXISTS idx_inbound_name_batch_date
+                ON inbound(reagent_name, reagent_batch, date);
+            CREATE INDEX IF NOT EXISTS idx_inbound_date
+                ON inbound(date);
+            CREATE INDEX IF NOT EXISTS idx_inbound_reagent_id
+                ON inbound(reagent_id);
+
+            CREATE INDEX IF NOT EXISTS idx_outbound_name_batch_date
+                ON outbound(reagent_name, reagent_batch, date);
+            CREATE INDEX IF NOT EXISTS idx_outbound_date
+                ON outbound(date);
+            CREATE INDEX IF NOT EXISTS idx_outbound_reagent_id
+                ON outbound(reagent_id);
+        ''')
         self.conn.commit()
+
+    def _ensure_column(self, table, column, decl):
+        """给老库补列。表名/列名都是代码里的常量，不来自用户输入。"""
+        self.cursor.execute(f"PRAGMA table_info({table})")
+        columns = {row[1] for row in self.cursor.fetchall()}
+        if column not in columns:
+            self.cursor.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     def check_foreign_keys(self):
         """返回当前库里的外键违例。每项为 (表名, 行id, 父表名, 约束序号)。
@@ -226,7 +269,7 @@ class ReagentDatabase:
 
     def get_inbound_records(self, name_filter="", batch_filter="", start_date=None, end_date=None):
         query = '''
-            SELECT id, reagent_name, reagent_batch, date, quantity, operator, remaining_quantity
+            SELECT id, reagent_name, reagent_batch, date, quantity, operator, remaining_quantity, remark
             FROM inbound
             WHERE 1=1
         '''
@@ -253,7 +296,7 @@ class ReagentDatabase:
 
     def get_outbound_records(self, name_filter="", batch_filter="", start_date=None, end_date=None):
         query = '''
-            SELECT id, reagent_name, reagent_batch, date, quantity, operator, remaining_quantity
+            SELECT id, reagent_name, reagent_batch, date, quantity, operator, remaining_quantity, remark
             FROM outbound
             WHERE 1=1
         '''
@@ -296,7 +339,8 @@ class ReagentDatabase:
         ''', (f"{prefix}%",))
         return [item[0] for item in self.cursor.fetchall()]
 
-    def add_inbound(self, reagent_id, name, batch, date, quantity, operator, gtin=None):
+    def add_inbound(self, reagent_id, name, batch, date, quantity, operator,
+                    gtin=None, remark=""):
         # 更新库存前先查询当前库存
         self.cursor.execute('SELECT quantity FROM reagents WHERE id = ?', (reagent_id,))
         current_quantity = self.cursor.fetchone()[0]
@@ -315,12 +359,14 @@ class ReagentDatabase:
         ''', (name,))
 
         self.cursor.execute('''
-            INSERT INTO inbound (reagent_id, reagent_name, reagent_batch, date, quantity, operator, gtin, remaining_quantity)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (reagent_id, name, batch, date, quantity, operator, gtin, remaining_quantity))
+            INSERT INTO inbound (reagent_id, reagent_name, reagent_batch, date, quantity, operator, gtin, remaining_quantity, remark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (reagent_id, name, batch, date, quantity, operator, gtin,
+              remaining_quantity, remark or ""))
         self.conn.commit()
 
-    def add_outbound(self, reagent_id, name, batch, date, quantity, operator):
+    def add_outbound(self, reagent_id, name, batch, date, quantity, operator,
+                     remark=""):
         # 检查库存是否足够
         self.cursor.execute('SELECT quantity FROM reagents WHERE id = ?', (reagent_id,))
         current_quantity = self.cursor.fetchone()[0]
@@ -337,9 +383,10 @@ class ReagentDatabase:
         ''', (quantity, reagent_id))
 
         self.cursor.execute('''
-            INSERT INTO outbound (reagent_id, reagent_name, reagent_batch, date, quantity, operator, gtin, remaining_quantity)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (reagent_id, name, batch, date, quantity, operator, None, remaining_quantity))
+            INSERT INTO outbound (reagent_id, reagent_name, reagent_batch, date, quantity, operator, gtin, remaining_quantity, remark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (reagent_id, name, batch, date, quantity, operator, None,
+              remaining_quantity, remark or ""))
         self.conn.commit()
         return True, "出库成功"
 
@@ -484,7 +531,9 @@ class ReagentDatabase:
                        page=1, page_size=30, sort_col="id", sort_dir="asc"):
         """分页查询库存。返回 (rows, total)。
 
-        rows 每项为 (id, name, batch, production_date, expiry_date, quantity, gtin)。
+        rows 每项为
+        (id, name, batch, production_date, expiry_date, quantity, gtin, remark)。
+        remark 取该 (名称, 批号) 最近一条出入库记录的备注。
         """
         total = self.count_inventory(name_filter, batch_filter, expiry_filter)
 
@@ -498,7 +547,20 @@ class ReagentDatabase:
         offset = max(0, (page - 1) * page_size)
         self.cursor.execute(
             f'''
-                SELECT id, name, batch, production_date, expiry_date, quantity, gtin
+                SELECT id, name, batch, production_date, expiry_date, quantity, gtin,
+                       (
+                           SELECT remark FROM (
+                               SELECT remark, date FROM inbound
+                               WHERE reagent_name = reagents.name
+                                 AND reagent_batch = reagents.batch
+                               UNION ALL
+                               SELECT remark, date FROM outbound
+                               WHERE reagent_name = reagents.name
+                                 AND reagent_batch = reagents.batch
+                           )
+                           ORDER BY date DESC
+                           LIMIT 1
+                       ) AS remark
                 FROM reagents
                 WHERE 1=1{sql}
                 ORDER BY {order_by}
@@ -508,11 +570,21 @@ class ReagentDatabase:
         )
         return self.cursor.fetchall(), total
 
+    # 有效期在库里统一是 ISO 的 yyyy-MM-dd。字符串比较与日期比较等价，
+    # 且能直接命中 idx_reagents_expiry；GLOB 用来排除空值/脏数据 ——
+    # 原实现里的 date()/julianday() 遇到无法解析的值会返回 NULL，
+    # 效果就是这些行不会命中任何效期筛选。
+    ISO_DATE_GLOB = "expiry_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+
     def _inventory_where(self, name_filter, batch_filter, expiry_filter):
         """构造库存查询的 WHERE 片段。
 
-        效期筛选在 SQL 层按 expiry_date 与本机当天比较，保持与旧 UI 的
+        效期筛选在 SQL 层用本机当天算出的日期边界比较，保持与旧 UI 的
         "剩余天数 = 有效期至 - 今天" 口径一致。
+
+        改写成字符串范围比较的原因：`date(expiry_date)` / `julianday(...)`
+        会对每一行做函数计算，既慢又让 expiry_date 上的索引完全失效。
+        日期边界在 Python 里算一次即可，结果完全相同。
         """
         sql = " AND quantity > 0"
         params = []
@@ -525,29 +597,49 @@ class ReagentDatabase:
             sql += " AND batch LIKE ?"
             params.append(f"%{batch_filter}%")
 
-        # 使用 date('now','localtime') 保证按本地日期比较，与 QDate.currentDate() 一致
-        if expiry_filter == "expired":
-            sql += " AND date(expiry_date) < date('now','localtime')"
-        elif expiry_filter == "attention":
-            # 概览「需关注批次」的口径：已过期 + 30 天内到期
-            sql += (" AND julianday(expiry_date) - julianday(date('now','localtime'))"
-                    " <= 30")
-        elif expiry_filter == "soon":
-            sql += (" AND date(expiry_date) >= date('now','localtime')"
-                    " AND julianday(expiry_date) - julianday(date('now','localtime')) <= 30")
-        elif expiry_filter == "near":
-            sql += (" AND julianday(expiry_date) - julianday(date('now','localtime')) > 30"
-                    " AND julianday(expiry_date) - julianday(date('now','localtime')) <= 90")
-        elif expiry_filter == "valid":
-            sql += " AND julianday(expiry_date) - julianday(date('now','localtime')) > 90"
+        if expiry_filter in ("expired", "attention", "soon", "near", "valid"):
+            today = datetime.date.today()
+            today_iso = today.isoformat()
+            sql += " AND " + self.ISO_DATE_GLOB
+
+            if expiry_filter == "expired":
+                sql += " AND expiry_date < ?"
+                params.append(today_iso)
+            elif expiry_filter == "attention":
+                # 概览「需关注批次」的口径：已过期 + 30 天内到期
+                sql += " AND expiry_date <= ?"
+                params.append(
+                    (today + datetime.timedelta(days=30)).isoformat())
+            elif expiry_filter == "soon":
+                sql += " AND expiry_date >= ? AND expiry_date <= ?"
+                params.append(today_iso)
+                params.append(
+                    (today + datetime.timedelta(days=30)).isoformat())
+            elif expiry_filter == "near":
+                sql += " AND expiry_date > ? AND expiry_date <= ?"
+                params.append(
+                    (today + datetime.timedelta(days=30)).isoformat())
+                params.append(
+                    (today + datetime.timedelta(days=90)).isoformat())
+            elif expiry_filter == "valid":
+                sql += " AND expiry_date > ?"
+                params.append(
+                    (today + datetime.timedelta(days=90)).isoformat())
 
         return sql, params
 
     def dashboard_summary(self, attention_days=30):
-        """概览页数据。全部由既有表现算，不新增采集。"""
-        today = "date('now','localtime')"
+        """概览页数据。全部由既有表现算，不新增采集。
 
-        self.cursor.execute(f'''
+        与 _inventory_where 一样，日期边界在 Python 里算一次，
+        SQL 只做能命中 idx_reagents_expiry 的范围比较。
+        """
+        today = datetime.date.today()
+        today_iso = today.isoformat()
+        boundary_iso = (today + datetime.timedelta(days=attention_days)).isoformat()
+        date_glob = self.ISO_DATE_GLOB
+
+        self.cursor.execute('''
             SELECT COUNT(*), COALESCE(SUM(quantity), 0)
             FROM reagents
             WHERE quantity > 0
@@ -558,27 +650,24 @@ class ReagentDatabase:
         self.cursor.execute(f'''
             SELECT COUNT(*), COALESCE(SUM(quantity), 0)
             FROM reagents
-            WHERE quantity > 0 AND date(expiry_date) < {today}
-        ''')
+            WHERE quantity > 0 AND {date_glob} AND expiry_date < ?
+        ''', (today_iso,))
         expired, expired_quantity = self.cursor.fetchone()
 
         self.cursor.execute(f'''
             SELECT COUNT(*), COALESCE(SUM(quantity), 0)
             FROM reagents
-            WHERE quantity > 0
-              AND date(expiry_date) >= {today}
-              AND julianday(expiry_date) - julianday({today}) <= ?
-        ''', (attention_days,))
+            WHERE quantity > 0 AND {date_glob}
+              AND expiry_date >= ? AND expiry_date <= ?
+        ''', (today_iso, boundary_iso))
         expiring_soon, expiring_soon_quantity = self.cursor.fetchone()
 
         self.cursor.execute(f'''
-            SELECT name, batch, expiry_date, quantity,
-                   CAST(julianday(expiry_date) - julianday({today}) AS INTEGER) AS days_left
+            SELECT name, batch, expiry_date, quantity
             FROM reagents
-            WHERE quantity > 0
-              AND julianday(expiry_date) - julianday({today}) <= ?
-            ORDER BY days_left ASC
-        ''', (attention_days,))
+            WHERE quantity > 0 AND {date_glob} AND expiry_date <= ?
+            ORDER BY expiry_date ASC
+        ''', (boundary_iso,))
         attention_rows = self.cursor.fetchall()
 
         self.cursor.execute(f'''
@@ -605,7 +694,7 @@ class ReagentDatabase:
                     "batch": r[1],
                     "expiryDate": r[2],
                     "quantity": r[3],
-                    "daysLeft": r[4],
+                    "daysLeft": self.days_until_expiry(r[2], today),
                 }
                 for r in attention_rows
             ],
@@ -680,13 +769,13 @@ class ReagentDatabase:
         select_params = []
         if record_type in ("全部记录", "all", "入库记录", "inbound"):
             selects.append(f"""
-                SELECT '入库', id, reagent_name, reagent_batch, date, quantity, operator, remaining_quantity
+                SELECT '入库', id, reagent_name, reagent_batch, date, quantity, operator, remaining_quantity, remark
                 FROM inbound WHERE 1=1{where}
             """)
             select_params.extend(params)
         if record_type in ("全部记录", "all", "出库记录", "outbound"):
             selects.append(f"""
-                SELECT '出库', id, reagent_name, reagent_batch, date, quantity, operator, remaining_quantity
+                SELECT '出库', id, reagent_name, reagent_batch, date, quantity, operator, remaining_quantity, remark
                 FROM outbound WHERE 1=1{where}
             """)
             select_params.extend(params)

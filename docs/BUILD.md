@@ -123,7 +123,6 @@ Output\药剂仓库2.1.0安装器.exe      ← 安装包
 |---|---|---|
 | 1 | 检查 Python 3.8 / 64 位 / PyInstaller | 用高版本 Python 打的包在 Win7 上起不来 |
 | 1 | 检查 `config.ini` 是生产配置 | 带着 `DataDirName=...Test` 发布，用户装上看到空库 |
-| 1 | 检查 `server.py` 的 `CURRENT_VERSION` 是否同步 | 不同步则更新推送永远不生效 |
 | 2 | 清理 `Dist` 与 `build\pyi` | 残留旧文件会混进新包 |
 | 3 | PyInstaller 打包 | —— |
 | 4 | 把 `LICENSE` / `SOURCE_CODE` 放进产物 + 产物自检 | 漏了是 GPL 合规问题 |
@@ -140,13 +139,6 @@ Output\药剂仓库2.1.0安装器.exe      ← 安装包
 
 唯一来源是 `config.ini` 的 `[Application] version`。构建脚本读它，生成
 `version.iss` 给 `setup.iss` 用。
-
-**发布更新时记得同步 `server.py` 开头的 `CURRENT_VERSION`**，脚本会检查并提醒。
-两处不同步的后果很隐蔽：安装包发出去了，但更新服务端认为「已经是最新」，
-客户端永远收不到推送。
-
-> `server.py` 里还有一处历史遗留的字符串版本比较（`'2.0.9' > '2.0.10'` 为真），
-> 那会让推送永远失效。已改用 `app/core/version.py` 的语义化比较。
 
 ### 中文安装界面
 
@@ -269,8 +261,7 @@ python tools/gen_hashes.py --dist Dist\ReagentManagementSystem
 **`CloseApplications=force`** —— QtWebEngine 的辅助进程会占住
 `Qt5WebEngineCore.dll`，不强制关闭会导致升级时留下新旧混版的目录。
 
-**`SetupMutex`** —— 程序内的更新流程会调起安装包，加上防重入，
-免得和用户手动双击的那个撞在一起。
+**`SetupMutex`** —— 防止两个安装器实例同时运行（例如用户重复双击）。
 
 **用户数据完全不碰。** 数据库在 `%APPDATA%\ReagentManagementSystem\`，
 安装、覆盖安装都不动它。卸载时会额外复制一份带时间戳的备份到同目录的
@@ -284,16 +275,10 @@ python tools/gen_hashes.py --dist Dist\ReagentManagementSystem
 > 多用户机器上用管理员账户卸载，可能备份的不是实际使用者的库。单机单用户
 > 场景无影响。
 
-### 升级与自动更新
+### 升级与分发
 
-程序内的「检查更新」下载的是**安装包**，然后以 `/SILENT /RESTARTAPPLICATIONS`
-静默运行 —— 这个流程没有变，onedir 不影响它。
-
-发布新版本时：
-
-1. 把 `Output\药剂仓库X.Y.Z安装器.exe` 拷到 `server.py` 同级目录的 `updates\`
-2. 把 `server.py` 的 `CURRENT_VERSION` 改成新版本号
-3. 需要的话在 `updates\changelog.txt` 写更新说明（没有该文件时用通用文案）
+程序完全离线运行，**不包含自动更新功能**。新版本发布后直接分发安装包，
+让使用单位覆盖安装即可；数据库会保留（安装包的备份/卸载逻辑见下文）。
 
 ---
 
@@ -589,5 +574,4 @@ python tools\pe_imports.py --check-dir Dist\ReagentManagementSystem <任一文�
 ### 故障报告
 
 打包后的程序没有控制台。启动失败时会在**桌面**和程序目录下写出
-`startup-error.txt`（网络组件故障则写 `network-error.txt`），
-里面包含完整堆栈和环境自检结果。
+`startup-error.txt`，里面包含完整堆栈和环境自检结果。

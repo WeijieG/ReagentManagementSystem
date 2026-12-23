@@ -11,8 +11,6 @@ handler 不直接弹 Qt 对话框，需要原生交互时通过 ctx.ui 调用（
 from .queries import build_query_handlers
 from .actions import build_action_handlers
 from .dataops import build_data_handlers
-from .update import build_update_handlers
-from .timecheck import build_time_handlers
 
 
 class UiHost:
@@ -35,6 +33,10 @@ class UiHost:
         raise NotImplementedError
 
     def info(self, title, text):
+        raise NotImplementedError
+
+    def set_zoom(self, scale):
+        """整体缩放 Web 界面。"""
         raise NotImplementedError
 
     def quit_app(self):
@@ -60,6 +62,4 @@ def build_registry(ctx):
     registry.update(build_query_handlers(ctx))
     registry.update(build_action_handlers(ctx))
     registry.update(build_data_handlers(ctx))
-    registry.update(build_update_handlers(ctx))
-    registry.update(build_time_handlers(ctx))
     return registry

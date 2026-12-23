@@ -143,32 +143,6 @@ def write_version_to_config(version):
     ok(f"config.ini 版本号已改为 {version}")
 
 
-def check_version_consistency(version):
-    """提醒 server.py 的 CURRENT_VERSION 有没有跟着改。
-
-    这两处不同步的后果很隐蔽：安装包发布出去了，但更新服务端还认为
-    「已经是最新」，客户端永远收不到推送。
-    """
-    server_py = os.path.join(REPO, "server.py")
-    if not os.path.isfile(server_py):
-        return
-
-    with open(server_py, "r", encoding="utf-8") as f:
-        text = f.read()
-
-    match = re.search(r"(?m)^CURRENT_VERSION\s*=\s*['\"]([^'\"]+)['\"]", text)
-    if not match:
-        return
-
-    server_version = match.group(1)
-    if server_version != version:
-        warn(f"server.py 的 CURRENT_VERSION 还是 {server_version}，"
-             f"与本次构建的 {version} 不一致。")
-        warn("  不同步的话更新推送不会生效。改 server.py 开头那一行即可。")
-    else:
-        ok(f"server.py 的 CURRENT_VERSION 与版本号一致（{version}）")
-
-
 def check_production_config():
     """确认即将被打进安装包的 config.ini 是"生产形态"。
 
@@ -188,9 +162,6 @@ def check_production_config():
             "         这是测试用的数据目录隔离配置，正式包不能带。\n"
             "         删掉这一行（或改成 ReagentManagementSystem）再构建。"
         )
-
-    if not config.get("Update", "Server", fallback="").strip():
-        warn("[Update] server 为空，程序里的「检查更新」会直接跳过。")
 
     if problems:
         for p in problems:
@@ -593,7 +564,6 @@ def main():
 
         check_production_config()
         check_win7_prerequisite()
-        check_version_consistency(version)
 
         iscc_path = None
         chinese_messages = ""
@@ -641,9 +611,7 @@ def main():
         print(
             "\n  下一步：\n"
             "    1. 先在 Win7 上装一遍、跑通\n"
-            "    2. 发布更新时，把安装包拷进 server.py 同级目录的 updates\\，\n"
-            "       并把 server.py 的 CURRENT_VERSION 改成 " + version + "\n"
-            "    3. updates\\changelog.txt 里写更新说明（没有该文件时用通用文案）"
+            "    2. 把安装包分发给使用单位即可"
         )
         return 0
 

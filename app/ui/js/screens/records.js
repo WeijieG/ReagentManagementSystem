@@ -50,12 +50,14 @@ window.RMS.screens = window.RMS.screens || {};
     { key: 'quantity',  label: '数量',       cls: 'col-num', sortable: true },
     { key: 'operator',  label: '操作员',     sortable: true },
     { key: 'remaining', label: '操作后库存', cls: 'col-num', sortable: true },
+    { key: '',          label: '备注',       cls: 'col-note', sortable: false },
   ];
 
   RMS.screens['screen-records'] = {
     components: {
       'ui-pager': RMS.components['ui-pager'],
       'ui-select': RMS.components['ui-select'],
+      'ui-remark': RMS.components['ui-remark'],
       'ui-empty': RMS.components['ui-empty'],
     },
     template: [
@@ -123,6 +125,7 @@ window.RMS.screens = window.RMS.screens || {};
       '            <td class="col-num">{{ r.quantity }}</td>',
       '            <td>{{ r.operator || "—" }}</td>',
       '            <td class="col-num">{{ r.remaining }}</td>',
+      '            <td class="col-note"><ui-remark :text="r.remark"></ui-remark></td>',
       '          </tr>',
       '        </tbody>',
       '      </table>',
@@ -281,8 +284,9 @@ window.RMS.screens = window.RMS.screens || {};
           RMS.toast('warning', '导出需要指定日期范围。');
           return;
         }
-        RMS.toast('info', '正在生成 Excel…');
         bridge.call('records.export', { start: start, end: end }).then(function (res) {
+          // 用户取消保存对话框时后端返回 cancelled，不能提示导出成功
+          if (res.cancelled) { return; }
           RMS.toast('success', '已导出到：' + res.path);
         }).catch(function (err) {
           if (err.code === 'CANCELLED') { return; }

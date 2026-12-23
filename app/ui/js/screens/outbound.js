@@ -7,6 +7,9 @@ window.RMS.screens = window.RMS.screens || {};
 
   var bridge = RMS.bridge;
 
+  /* 与入库抽屉一致：最多渲染这么多条名称，避免几千条 v-for 拖慢抽屉。 */
+  var MAX_NAME_ITEMS = 200;
+
   RMS.components['outbound-drawer'] = {
     template: [
       '<div class="drawer-scrim" @mousedown.self="close">',
@@ -26,6 +29,9 @@ window.RMS.screens = window.RMS.screens || {};
       '          <div v-for="n in filteredNames" :key="n"',
       '               style="padding:8px 12px;cursor:pointer;font-size:var(--text-sm);border-bottom:1px solid var(--border-subtle)"',
       '               @click="pickName(n)">{{ n }}</div>',
+      '          <div v-if="hiddenNameCount" class="muted"',
+      '               style="padding:8px 12px;font-size:var(--text-xs)">',
+      '            还有 {{ hiddenNameCount }} 个名称，继续输入可缩小范围</div>',
       '          <div v-if="filteredNames.length === 0" class="muted"',
       '               style="padding:12px;font-size:var(--text-sm)">无匹配名称</div>',
       '        </div>',
@@ -76,6 +82,12 @@ window.RMS.screens = window.RMS.screens || {};
       '          </div>',
       '        </div>',
 
+      '        <div class="field">',
+      '          <label class="field-label">备注</label>',
+      '          <input class="input" v-model="form.remark" placeholder="备注（选填）"',
+      '                 @keyup.enter="submit" />',
+      '        </div>',
+
       '        <div v-if="error" class="field-error" style="margin-bottom:12px">{{ error }}</div>',
 
       '        <div style="display:flex;align-items:center">',
@@ -102,22 +114,38 @@ window.RMS.screens = window.RMS.screens || {};
         gtin: '',
         busy: false,
         error: '',
-        form: { name: '', batch: '', quantity: '', operator: '' },
+        form: { name: '', batch: '', quantity: '', operator: '', remark: '' },
       };
     },
     computed: {
-      filteredNames: function () {
+      matchedNames: function () {
         var q = this.nameQuery.trim().toLowerCase();
         if (!q) { return this.names; }
         return this.names.filter(function (n) { return n.toLowerCase().indexOf(q) >= 0; });
+      },
+      filteredNames: function () {
+        return this.matchedNames.length > MAX_NAME_ITEMS
+          ? this.matchedNames.slice(0, MAX_NAME_ITEMS)
+          : this.matchedNames;
+      },
+      hiddenNameCount: function () {
+        return Math.max(0, this.matchedNames.length - MAX_NAME_ITEMS);
       },
       stockLabel: function () {
         return this.stock === null ? '—' : String(this.stock);
       },
     },
     watch: {
-      // 手动改名（或从左侧列表选名）后，原批号可能不属于新名称，库存要跟着重算
-      'form.name': function () { this.refreshStock(); },
+      // 手动改名（或从左侧列表选名）后，原批号可能不属于新名称，库存要跟着重算。
+      // 逐字输入时防抖，避免每敲一个字就过一次桥。
+      'form.name': function () {
+        var self = this;
+        clearTimeout(this._stockTimer);
+        this._stockTimer = setTimeout(function () { self.refreshStock(); }, 150);
+      },
+    },
+    beforeUnmount: function () {
+      clearTimeout(this._stockTimer);
     },
     mounted: function () {
       this.loadNames();
@@ -133,17 +161,19 @@ window.RMS.screens = window.RMS.screens || {};
       },
       loadNames: function () {
         var self = this;
-        bridge.call('names.list').then(function (data) {
-          self.names = data.rows.map(function (r) { return r.name; });
+        bridge.call('names.list', { namesOnly: true }).then(function (data) {
+          self.names = data.names || [];
         });
       },
       pickName: function (n) {
+        // 赋值后由 watch 触发库存刷新（防抖）
         this.form.name = n;
-        this.refreshStock();
       },
 
       refreshStock: function () {
         var self = this;
+        // 直接调用（选名/扫码）时取消 watch 排队的重复请求
+        clearTimeout(this._stockTimer);
         if (!this.form.name || !this.form.batch) {
           this.stock = null;
           return;
@@ -195,12 +225,14 @@ window.RMS.screens = window.RMS.screens || {};
           batch: this.form.batch.trim(),
           quantity: this.form.quantity,
           operator: this.form.operator.trim(),
+          remark: this.form.remark.trim(),
         }).then(function (res) {
           self.busy = false;
           RMS.toast('success',
             '已出库：' + res.name + '（批号 ' + res.batch + '）数量 ' + res.quantity);
           self.form.batch = '';
           self.form.quantity = '';
+          self.form.remark = '';
           self.scanText = '';
           self.gtin = '';
           self.stock = null;

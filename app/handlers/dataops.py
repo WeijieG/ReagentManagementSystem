@@ -14,11 +14,12 @@
 
 import os
 import shutil
+import sys
 from datetime import datetime
 
 from .. import paths
 from ..bridge import BridgeError, ErrorCode
-from ..core import excel, updater
+from ..core import excel
 
 
 def _timestamp():
@@ -81,14 +82,14 @@ def build_data_handlers(ctx):
         """重启程序使导入生效。
 
         旧实现用 os.execl 就地重启；那里没关掉 sqlite 连接。这里先关闭连接
-        再交给 updater.restart_application。
+        再重新执行当前程序。
         """
         try:
             db.conn.close()
         except Exception:
             pass
         ui.quit_app()
-        updater.restart_application()
+        os.execl(sys.executable, sys.executable, *sys.argv)
         return {}
 
     def records_export(payload):

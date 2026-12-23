@@ -479,6 +479,10 @@
   align-items: center;
   padding: var(--space-4) var(--space-6);
   border-bottom: 1px solid var(--border);
+  /* 卡片本身不裁剪子元素（下拉菜单要能溢出），所以头部/底部的
+     背景会铺到圆角之外。把圆角补给首尾两块带底色的子元素。 */
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
 }
 
 .card-title {
@@ -575,6 +579,17 @@
   text-align: left;
 }
 
+/* 表头是 sticky 的，会在滚动容器上方单独绘制。首尾单元格如果保持
+   直角，它的底色就会盖住 .table-wrap 的圆角，在浮影这类表头有明显
+   底色的皮肤上露出一块方形直角。圆角交给首尾单元格补上即可。 */
+.table thead th:first-child {
+  border-top-left-radius: var(--radius-md);
+}
+
+.table thead th:last-child {
+  border-top-right-radius: var(--radius-md);
+}
+
 .table thead th.is-sortable {
   cursor: pointer;
   user-select: none;
@@ -601,6 +616,8 @@
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
+  /* 数据表不换行；列多了由 .table-wrap 横向滚动，别把日期/批号拆成两行 */
+  white-space: nowrap;
 }
 
 .table tbody tr:last-child td {
@@ -641,6 +658,91 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--text-secondary);
+}
+
+/* 备注列：单元格只显示前 5 个字，点击后浮出完整内容 */
+.table .col-note {
+  max-width: 120px;
+  white-space: nowrap;
+}
+
+.remark-cell {
+  display: inline-block;
+  max-width: 100%;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+/* 空备注不可点，也不要有下划线 */
+.remark-cell.is-empty {
+  color: var(--text-muted);
+  cursor: default;
+  text-decoration: none;
+}
+
+/* 透明遮罩：挡住底层点击，但不改变下面的视觉 */
+.remark-pop-layer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1500;
+  background-color: transparent;
+}
+
+.remark-pop {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  max-height: 300px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-raised);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+.remark-pop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.remark-pop-close {
+  width: 26px;
+  height: 26px;
+  font-size: var(--text-lg);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.remark-pop-body {
+  padding: 12px;
+  max-height: 240px;
+  overflow-y: auto;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* 琉璃的浮层用更实的底色，避免文字和背后的表格糊在一起 */
+:root[data-style="glass"] .remark-pop {
+  background-color: rgba(12, 22, 38, 0.96);
 }
 
 /* ============================================================
@@ -706,6 +808,9 @@
   background-color: var(--bg-surface);
   font-size: var(--text-sm);
   color: var(--text-secondary);
+  /* 分页条是卡片最后一块带底色的区域，圆角同样要补上 */
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
 }
 
 .pager .spacer {
@@ -861,6 +966,12 @@
   box-shadow: var(--shadow-modal);
   /* 遮罩铺开后再从右侧滑入；backwards 让延迟期间停在屏外 */
   animation: drawer-in 220ms var(--ease-out) 90ms backwards;
+}
+
+/* 抽屉带圆角的皮肤（柔光/灵动）下，顶部标题栏的底色不要露出直角 */
+.drawer > .modal-header:first-child {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
 }
 
 @keyframes scrim-in {

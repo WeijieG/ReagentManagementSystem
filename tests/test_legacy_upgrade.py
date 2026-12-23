@@ -64,6 +64,14 @@ class TestLegacyUpgrade(unittest.TestCase):
         # 旧库确实含有故意制造的孤立行 —— 先确认前提成立
         self.legacy = build_db_with_legacy_code(self.path)
 
+    def test_remark_columns_are_added(self):
+        """旧库没有 remark 列，新代码打开时应自动补上。"""
+        db = ReagentDatabase(self.path)
+        for table in ("inbound", "outbound"):
+            db.cursor.execute(f"PRAGMA table_info({table})")
+            columns = {row[1] for row in db.cursor.fetchall()}
+            self.assertIn("remark", columns, f"{table} 缺少 remark 列")
+
     def test_legacy_code_did_leave_an_orphan(self):
         """先确认前提：旧代码真的会留下孤立行，否则后面的测试是空的。"""
         self.legacy.cursor.execute('''

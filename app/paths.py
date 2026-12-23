@@ -78,8 +78,9 @@ def get_db_dir():
 DB_DIR = get_db_dir()
 DB_FILE = os.path.join(DB_DIR, "ReagentWarehouseData.db")
 USER_DATA_FILE = os.path.join(DB_DIR, "userData.ini")
+# 窗口尺寸/位置（与业务配置分开，删掉不会影响使用）
+WINDOW_STATE_FILE = os.path.join(DB_DIR, "windowState.ini")
 BACKUP_DIR = os.path.join(DB_DIR, "Backups")
-SAVED_PATH_FILE = os.path.join(DB_DIR, "saved_path.txt")
 
 
 def get_image_path(file_name):

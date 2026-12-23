@@ -44,7 +44,7 @@ class TestVersionConsistency(unittest.TestCase):
     def test_version_is_well_formed(self):
         version = self.config.get("Application", "Version", fallback="")
         self.assertRegex(version, r"^\d+(\.\d+)*$",
-                         "版本号必须形如 2.1.0 —— server.py 和安装包都按它比较")
+                         "版本号必须形如 2.1.0 —— 安装包按它命名和比较")
 
     def test_version_iss_matches_config(self):
         """version.iss 由构建脚本生成；不一致说明有人手工改了版本号没重新构建。"""
@@ -65,21 +65,6 @@ class TestVersionConsistency(unittest.TestCase):
         self.assertEqual(len(parts), 4, f"必须是四段：{match.group(1)}")
         for p in parts:
             self.assertTrue(p.isdigit(), f"必须是纯数字：{match.group(1)}")
-
-    def test_server_version_synced(self):
-        """server.py 的 CURRENT_VERSION 不同步，更新推送会静默失效。"""
-        server_py = os.path.join(REPO, "server.py")
-        if not os.path.isfile(server_py):
-            self.skipTest("没有 server.py")
-        match = re.search(r"(?m)^CURRENT_VERSION\s*=\s*['\"]([^'\"]+)['\"]",
-                          read_text(server_py))
-        self.assertIsNotNone(match, "server.py 里找不到 CURRENT_VERSION")
-        self.assertEqual(
-            match.group(1), self.config.get("Application", "Version"),
-            "server.py 的 CURRENT_VERSION 与 config.ini 版本号不一致，"
-            "客户端将永远收不到更新推送",
-        )
-
 
 class TestSetupScript(unittest.TestCase):
     def setUp(self):

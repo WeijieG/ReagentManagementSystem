@@ -52,6 +52,22 @@ window.RMS.screens = window.RMS.screens || {};
       '        <ui-select class="setting-select" :model-value="uiStyle"',
       '                   :options="styles" @change="setStyle"></ui-select>',
       '      </div>',
+      '      <div class="setting-row">',
+      '        <div class="setting-main">',
+      '          <div class="setting-label">动效等级</div>',
+      '          <div class="setting-desc">{{ motionHint }}</div>',
+      '        </div>',
+      '        <ui-select class="setting-select" :model-value="motionLevel"',
+      '                   :options="motionOptions" @change="setMotionLevel"></ui-select>',
+      '      </div>',
+      '      <div class="setting-row">',
+      '        <div class="setting-main">',
+      '          <div class="setting-label">界面缩放</div>',
+      '          <div class="setting-desc">调整整体显示比例，适合不同屏幕尺寸和视力</div>',
+      '        </div>',
+      '        <ui-select class="setting-select" :model-value="scale"',
+      '                   :options="scaleOptions" @change="setScale"></ui-select>',
+      '      </div>',
       '    </div>',
       '  </div>',
 
@@ -142,42 +158,6 @@ window.RMS.screens = window.RMS.screens || {};
       '    </div>',
       '  </div>',
 
-      /* ---- 更新 ---- */
-      '  <div class="card" style="margin-bottom:20px">',
-      '    <div class="card-header"><div class="card-title">更新</div></div>',
-      '    <div class="card-body">',
-      '      <div class="setting-row">',
-      '        <div class="setting-main">',
-      '          <div class="setting-label">当前版本</div>',
-      '          <div class="setting-desc">{{ version || "未知" }}</div>',
-      '        </div>',
-      '        <button class="btn" :disabled="checking || !networkOk" @click="checkUpdate">',
-      '          {{ checking ? "检查中…" : "检查更新" }}</button>',
-      '      </div>',
-      '      <div v-if="!networkOk" class="setting-row">',
-      '        <div class="setting-main">',
-      '          <div class="setting-label" style="color:var(--warning)">网络组件不可用</div>',
-      '          <div class="setting-desc">',
-      '            本机缺少可用的网络运行库，因此无法检查更新。',
-      '            库存管理、出入库登记、数据导出等核心功能不受影响。',
-      '          </div>',
-      '          <div class="setting-desc mono" style="margin-top:4px;word-break:break-all">{{ networkError }}</div>',
-      '        </div>',
-      '      </div>',
-      '      <div v-if="updateInfo" class="setting-row">',
-      '        <div class="setting-main">',
-      '          <div class="setting-label">发现新版本 {{ updateInfo.version }}</div>',
-      '          <div class="setting-desc" style="white-space:pre-wrap">{{ updateInfo.changelog || "无更新说明" }}</div>',
-      '          <div v-if="downloading" class="progress" style="margin-top:10px;max-width:320px">',
-      '            <div class="progress-bar" :style="{ width: percent + \'%\' }"></div>',
-      '          </div>',
-      '        </div>',
-      '        <button class="btn btn-primary" :disabled="downloading" @click="startUpdate">',
-      '          {{ downloading ? percent + "%" : "立即更新" }}</button>',
-      '      </div>',
-      '    </div>',
-      '  </div>',
-
       /* ---- 关于 ---- */
       '  <div class="card">',
       '    <div class="card-header"><div class="card-title">关于</div></div>',
@@ -201,11 +181,22 @@ window.RMS.screens = window.RMS.screens || {};
     data: function () {
       return {
         styles: RMS.styles,
+        motionOptions: [
+          { value: 'auto', label: '自动（推荐）' },
+          { value: 'high', label: '高级' },
+          { value: 'medium', label: '中级' },
+          { value: 'low', label: '低级' },
+          { value: 'ultra', label: '极低' },
+        ],
+        scaleOptions: [
+          { value: 0.8, label: '80%' },
+          { value: 0.9, label: '90%' },
+          { value: 1, label: '100%' },
+          { value: 1.1, label: '110%' },
+          { value: 1.25, label: '125%' },
+          { value: 1.5, label: '150%' },
+        ],
         busy: false,
-        checking: false,
-        downloading: false,
-        percent: 0,
-        updateInfo: null,
         needRestart: false,
         showAbout: false,
         aboutText: '',
@@ -214,41 +205,65 @@ window.RMS.screens = window.RMS.screens || {};
     },
     computed: {
       uiStyle: function () { return store.style; },
+      motionLevel: function () { return store.motionLevel; },
+      scale: function () { return store.scale; },
+      effectiveMotionLabel: function () {
+        return {
+          high: '高级', medium: '中级', low: '低级', ultra: '极低',
+        }[store.effectiveMotion] || store.effectiveMotion;
+      },
+      motionHint: function () {
+        return '当前实际：' + this.effectiveMotionLabel
+          + '。高级增加页面切换与悬停动效，中级保持原有观感，'
+          + '低级/极低减少绘制开销；Win7 建议保持「自动」';
+      },
       shortcuts: function () { return store.shortcuts; },
       version: function () { return store.version; },
       dbPath: function () { return store.dbPath; },
       dbIssues: function () { return store.dbIssues; },
       dbRepaired: function () { return store.dbRepaired; },
-      networkOk: function () { return store.networkOk; },
-      networkError: function () { return store.networkError; },
     },
     created: function () {
       var self = this;
       bridge.call('about.text').then(function (res) {
         self.aboutText = res.text;
       }).catch(function () { self.aboutText = '无法加载说明文本。'; });
-
-      // 下载进度由后端推送
-      bridge.on('update.progress', function (data) {
-        if (!self.downloading) { return; }
-        self.percent = data.percent || 0;
-      });
-      bridge.on('update.available', function (data) {
-        self.updateInfo = data;
-      });
-      bridge.on('update.error', function (data) {
-        self.downloading = false;
-        self.percent = 0;
-        RMS.toast('error', '更新失败：' + (data.message || '未知错误'));
-      });
-      bridge.on('update.installing', function () {
-        RMS.toast('info', '正在启动安装程序，程序即将退出…');
-      });
+    },
+    mounted: function () {
+      document.addEventListener('keydown', this.onEsc);
+    },
+    beforeUnmount: function () {
+      document.removeEventListener('keydown', this.onEsc);
     },
     methods: {
       goBack: function () { RMS.router.go('dashboard'); },
 
+      /* Esc 返回主界面。弹窗、下拉、快捷键录入优先处理，避免误退出。 */
+      onEsc: function (e) {
+        if (e.key !== 'Escape') { return; }
+        if (this.capturing) { return; }
+        if (document.querySelector('.modal-scrim')) { return; }
+        if (document.querySelector('.drawer-scrim')) { return; }
+        if (document.querySelector('.select-menu')) { return; }
+        e.preventDefault();
+        RMS.router.go('dashboard');
+      },
+
       setStyle: function (style) { RMS.setStyle(style); },
+      setMotionLevel: function (level) { RMS.setMotionLevel(level); },
+
+      setScale: function (value) {
+        var self = this;
+        var previous = store.scale;
+        var next = Number(value);
+        store.scale = next;
+        bridge.call('app.scale.set', { scale: next }).then(function (res) {
+          store.scale = Number(res.scale) || next;
+        }).catch(function (err) {
+          store.scale = previous;
+          RMS.toast('error', '设置界面缩放失败：' + err.message);
+        });
+      },
 
       /* ---------- 快捷键录入 ---------- */
       startCapture: function (which) { this.capturing = which; },
@@ -317,34 +332,6 @@ window.RMS.screens = window.RMS.screens || {};
       restart: function () {
         RMS.toast('info', '正在重启…');
         bridge.call('data.restart');
-      },
-
-      checkUpdate: function () {
-        var self = this;
-        this.checking = true;
-        bridge.call('update.check').then(function (res) {
-          self.checking = false;
-          if (!res.available) {
-            RMS.toast('info', '当前已是最新版本。');
-            return;
-          }
-          self.updateInfo = res.info;
-        }).catch(function (err) {
-          self.checking = false;
-          RMS.toast('error', '检查更新失败：' + err.message);
-        });
-      },
-
-      startUpdate: function () {
-        var self = this;
-        this.downloading = true;
-        this.percent = 0;
-        bridge.call('update.start').then(function () {
-          // 实际引入由 update.progress / update.installing 推送驱动
-        }).catch(function (err) {
-          self.downloading = false;
-          RMS.toast('error', '更新失败：' + err.message);
-        });
       },
     },
   };

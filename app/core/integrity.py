@@ -23,6 +23,10 @@ EXE_NAME = "ReagentManagementSystem.exe"
 # 用于在 onedir 布局下覆盖明文散落的 Web 资产。
 UI_HASH_KEY = "UiBundleHashe"
 
+# 每次读 1MB。原实现按 8KB 分块，在 Win7 机械盘上启动时要多出上千次读调用；
+# SHA-256 本身不受块大小影响，改大只会更快。
+HASH_CHUNK_SIZE = 1024 * 1024
+
 
 def calculate_file_hashes(file_path=None):
     """计算主程序 exe 的 SHA-256。
@@ -39,10 +43,10 @@ def calculate_file_hashes(file_path=None):
     combined_hash = hashlib.sha256()
     try:
         with open(file_path, 'rb') as f:
-            chunk = f.read(8192)
+            chunk = f.read(HASH_CHUNK_SIZE)
             while chunk:
                 combined_hash.update(chunk)
-                chunk = f.read(8192)
+                chunk = f.read(HASH_CHUNK_SIZE)
     except Exception as e:
         print(f"无法读取文件 {EXE_NAME}: {str(e)}")
         return -1
@@ -71,10 +75,10 @@ def calculate_ui_bundle_hash(ui_dir=None):
             file_hash = hashlib.sha256()
             try:
                 with open(full, 'rb') as f:
-                    chunk = f.read(8192)
+                    chunk = f.read(HASH_CHUNK_SIZE)
                     while chunk:
                         file_hash.update(chunk)
-                        chunk = f.read(8192)
+                        chunk = f.read(HASH_CHUNK_SIZE)
             except Exception as e:
                 print(f"无法读取 {rel}: {str(e)}")
                 continue
@@ -174,22 +178,6 @@ def set_disclaimer_accepted(accepted=True):
     _save_user_data(user_data)
 
 
-def get_ignored_version():
-    """用户选择忽略的更新版本号。"""
-    user_data = _load_user_data()
-    if user_data.has_section('Update') and user_data.has_option('Update', 'IgnoredVersion'):
-        return user_data.get('Update', 'IgnoredVersion', fallback='')
-    return ""
-
-
-def set_ignored_version(version):
-    user_data = _load_user_data()
-    if not user_data.has_section('Update'):
-        user_data.add_section('Update')
-    user_data.set('Update', 'IgnoredVersion', version)
-    _save_user_data(user_data)
-
-
 def get_render_mode():
     """界面渲染模式：'hardware' 或 'software'。
 
@@ -208,6 +196,93 @@ def set_render_mode(mode):
         user_data.add_section('UI')
     user_data.set('UI', 'RenderMode', mode)
     _save_user_data(user_data)
+
+
+# 动效等级。auto 由前端结合系统版本/渲染模式与皮肤判断；
+# 其余四档是用户在设置页里的明确选择：
+#   high   高级：在原有观感上增加页面切换、卡片抬升、按钮回弹等动效
+#   medium 中级：原有观感（本次优化前的行为）
+#   low    低级：去掉毛玻璃、滚动背景、大阴影和非必要动效
+#   ultra  极低：在低级基础上进一步压平所有渐变与滤镜
+MOTION_LEVELS = ('auto', 'high', 'medium', 'low', 'ultra')
+
+# 旧版本只有一个「性能模式」(auto/on/off)，读取时迁移到新档位。
+_LEGACY_PERFORMANCE_MODES = {'on': 'low', 'off': 'medium', 'auto': 'auto'}
+
+
+def get_motion_level():
+    user_data = _load_user_data()
+    level = user_data.get('UI', 'MotionLevel', fallback='').strip().lower()
+    if level in MOTION_LEVELS:
+        return level
+    # 迁移上一版保存的 PerformanceMode
+    legacy = user_data.get('UI', 'PerformanceMode', fallback='').strip().lower()
+    return _LEGACY_PERFORMANCE_MODES.get(legacy, 'auto')
+
+
+def set_motion_level(level):
+    level = (level or 'auto').strip().lower()
+    if level not in MOTION_LEVELS:
+        raise ValueError(f"不支持的动效等级: {level}")
+    user_data = _load_user_data()
+    if not user_data.has_section('UI'):
+        user_data.add_section('UI')
+    user_data.set('UI', 'MotionLevel', level)
+    _save_user_data(user_data)
+
+
+# 界面缩放。0.75–2.0 之间，前端提供 80%/90%/100%/110%/125%/150% 几档。
+UI_SCALE_DEFAULT = 1.0
+UI_SCALE_MIN = 0.75
+UI_SCALE_MAX = 2.0
+
+
+def get_ui_scale():
+    user_data = _load_user_data()
+    raw = user_data.get('UI', 'Scale', fallback=str(UI_SCALE_DEFAULT))
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return UI_SCALE_DEFAULT
+    return min(max(round(value, 2), UI_SCALE_MIN), UI_SCALE_MAX)
+
+
+def set_ui_scale(scale):
+    try:
+        value = round(float(scale), 2)
+    except (TypeError, ValueError):
+        raise ValueError(f"不支持的界面缩放: {scale!r}")
+    if not (UI_SCALE_MIN <= value <= UI_SCALE_MAX):
+        raise ValueError(
+            f"界面缩放必须在 {UI_SCALE_MIN}–{UI_SCALE_MAX} 之间")
+    user_data = _load_user_data()
+    if not user_data.has_section('UI'):
+        user_data.add_section('UI')
+    user_data.set('UI', 'Scale', str(value))
+    _save_user_data(user_data)
+
+
+# ----------------------------------------------------------------------
+# 兼容上一版接口：外部若仍调用 performance.set / get_performance_mode，
+# 映射到动效等级，避免旧配置或旧脚本失效。
+# ----------------------------------------------------------------------
+PERFORMANCE_MODES = ('auto', 'on', 'off')
+
+
+def get_performance_mode():
+    level = get_motion_level()
+    if level in ('low', 'ultra'):
+        return 'on'
+    if level == 'auto':
+        return 'auto'
+    return 'off'
+
+
+def set_performance_mode(mode):
+    mode = (mode or 'auto').strip().lower()
+    if mode not in PERFORMANCE_MODES:
+        raise ValueError(f"不支持的性能模式: {mode}")
+    set_motion_level(_LEGACY_PERFORMANCE_MODES[mode])
 
 
 # 皮肤标识只约束成可安全写进 data-style 的形态，不锁死具体名单：

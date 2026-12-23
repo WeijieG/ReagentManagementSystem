@@ -21,7 +21,6 @@ PyQtWebEngine-Qt5==5.15.2
 
 # ---- 业务依赖 ----
 openpyxl==3.0.5
-requests==2.32.4
 
 # ---- 打包 ----
 # PyInstaller 4.10 与 pyinstaller-hooks-contrib 2025.5 存在版本代差。

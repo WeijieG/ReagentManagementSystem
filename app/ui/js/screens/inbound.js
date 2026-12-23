@@ -11,6 +11,10 @@ window.RMS.screens = window.RMS.screens || {};
 
   var bridge = RMS.bridge;
 
+  /* 左侧名称列表最多渲染这么多条。名称有几千个时，全量 v-for 会在
+     Win7 上卡住抽屉打开与筛选输入；继续输入就能缩小范围。 */
+  var MAX_NAME_ITEMS = 200;
+
   function isoDate(d) {
     var m = d.getMonth() + 1;
     var day = d.getDate();
@@ -43,6 +47,9 @@ window.RMS.screens = window.RMS.screens || {};
       '          <div v-for="n in filteredNames" :key="n"',
       '               style="padding:8px 12px;cursor:pointer;font-size:var(--text-sm);border-bottom:1px solid var(--border-subtle)"',
       '               @click="pickName(n)">{{ n }}</div>',
+      '          <div v-if="hiddenNameCount" class="muted"',
+      '               style="padding:8px 12px;font-size:var(--text-xs)">',
+      '            还有 {{ hiddenNameCount }} 个名称，继续输入可缩小范围</div>',
       '          <div v-if="filteredNames.length === 0" class="muted"',
       '               style="padding:12px;font-size:var(--text-sm)">无匹配名称</div>',
       '        </div>',
@@ -94,6 +101,12 @@ window.RMS.screens = window.RMS.screens || {};
       '          </div>',
       '        </div>',
 
+      '        <div class="field">',
+      '          <label class="field-label">备注</label>',
+      '          <input class="input" v-model="form.remark" placeholder="备注（选填）"',
+      '                 @keyup.enter="submit" />',
+      '        </div>',
+
       '        <div v-if="error" class="field-error" style="margin-bottom:12px">{{ error }}</div>',
 
       '        <div style="display:flex;align-items:center">',
@@ -126,14 +139,23 @@ window.RMS.screens = window.RMS.screens || {};
           expiryDate: monthsFromNow(12),
           quantity: '',
           operator: '',
+          remark: '',
         },
       };
     },
     computed: {
-      filteredNames: function () {
+      matchedNames: function () {
         var q = this.nameQuery.trim().toLowerCase();
         if (!q) { return this.names; }
         return this.names.filter(function (n) { return n.toLowerCase().indexOf(q) >= 0; });
+      },
+      filteredNames: function () {
+        return this.matchedNames.length > MAX_NAME_ITEMS
+          ? this.matchedNames.slice(0, MAX_NAME_ITEMS)
+          : this.matchedNames;
+      },
+      hiddenNameCount: function () {
+        return Math.max(0, this.matchedNames.length - MAX_NAME_ITEMS);
       },
     },
     mounted: function () {
@@ -150,8 +172,8 @@ window.RMS.screens = window.RMS.screens || {};
       },
       loadNames: function () {
         var self = this;
-        bridge.call('names.list').then(function (data) {
-          self.names = data.rows.map(function (r) { return r.name; });
+        bridge.call('names.list', { namesOnly: true }).then(function (data) {
+          self.names = data.names || [];
         });
       },
       pickName: function (n) {
@@ -199,6 +221,7 @@ window.RMS.screens = window.RMS.screens || {};
           batch: this.form.batch.trim(),
           quantity: this.form.quantity,
           operator: this.form.operator.trim(),
+          remark: this.form.remark.trim(),
           gtin: this.gtin,
           qrcode: '',
           productionDate: this.form.productionDate,
@@ -218,6 +241,7 @@ window.RMS.screens = window.RMS.screens || {};
       resetAfterSubmit: function () {
         this.form.batch = '';
         this.form.quantity = '';
+        this.form.remark = '';
         this.scanText = '';
         this.gtin = '';
         this.error = '';

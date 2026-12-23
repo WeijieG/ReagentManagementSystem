@@ -22,6 +22,7 @@ window.RMS.screens = window.RMS.screens || {};
     { key: 'quantity',       label: '库存数量', cls: 'col-num',   sortable: true },
     { key: 'daysLeft',       label: '剩余有效期', cls: 'col-center', sortable: true },
     { key: 'gtin',           label: 'GTIN',     cls: 'col-mono',  sortable: false },
+    { key: '',               label: '备注',     cls: 'col-note',  sortable: false },
   ];
 
   var EXPIRY_OPTIONS = [
@@ -37,6 +38,7 @@ window.RMS.screens = window.RMS.screens || {};
     components: {
       'ui-pager': RMS.components['ui-pager'],
       'ui-select': RMS.components['ui-select'],
+      'ui-remark': RMS.components['ui-remark'],
       'ui-empty': RMS.components['ui-empty'],
       'ui-expiry-badge': RMS.components['ui-expiry-badge'],
     },
@@ -91,6 +93,7 @@ window.RMS.screens = window.RMS.screens || {};
       '              <ui-expiry-badge :state="r.state" :days-left="r.daysLeft"></ui-expiry-badge>',
       '            </td>',
       '            <td class="col-mono">{{ r.gtin || "—" }}</td>',
+      '            <td class="col-note"><ui-remark :text="r.remark"></ui-remark></td>',
       '          </tr>',
       '        </tbody>',
       '      </table>',

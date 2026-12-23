@@ -14,12 +14,10 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.bridge import BridgeError, ErrorCode  # noqa: E402
-from app.core import clock  # noqa: E402
 from app.core.db import ReagentDatabase  # noqa: E402
 from app.handlers.actions import build_action_handlers, now_timestamp  # noqa: E402
 from app.handlers.queries import build_query_handlers  # noqa: E402
@@ -114,6 +112,14 @@ class TestInbound(unittest.TestCase):
         rows = self.ctx.db.get_inbound_records()
         self.assertEqual(rows[-1][6], 40)
 
+    def test_remark_saved_on_record(self):
+        self.h["inbound.submit"]({
+            "name": "质控液", "batch": "B1", "quantity": 10, "operator": "",
+            "remark": "冷链到货",
+            "productionDate": "2024-01-01", "expiryDate": "2026-01-01",
+        })
+        self.assertEqual(self.ctx.db.get_inbound_records()[-1][7], "冷链到货")
+
     def test_rejects_missing_fields(self):
         for payload in (
             {"name": "", "batch": "B", "quantity": 1},
@@ -177,6 +183,13 @@ class TestOutbound(unittest.TestCase):
         self.assertEqual(
             self.ctx.db.get_reagent_details("生理盐水", "A2409")[3], 100,
             "被拒绝时库存必须原样不动")
+
+    def test_remark_saved_on_record(self):
+        self.h["outbound.submit"]({
+            "name": "生理盐水", "batch": "A2409", "quantity": 10, "operator": "",
+            "remark": "门诊领用",
+        })
+        self.assertEqual(self.ctx.db.get_outbound_records()[-1][7], "门诊领用")
 
     def test_unknown_reagent_is_not_found(self):
         with self.assertRaises(BridgeError) as cm:
@@ -353,6 +366,52 @@ class TestQueries(unittest.TestCase):
 
         self.assertEqual(self.queries["batches.list"]({"name": ""})["items"], [])
 
+    def test_inventory_expiry_filters(self):
+        """效期筛选改用日期字符串范围后，各档口径必须与旧实现一致。"""
+        offsets = {
+            "MINUS10": -10, "MINUS1": -1, "DAY0": 0,
+            "DAY30": 30, "DAY31": 31, "DAY90": 90, "DAY91": 91,
+        }
+        today = datetime.date.today()
+        for name, days in offsets.items():
+            self.actions["inbound.submit"]({
+                "name": name, "batch": "B", "quantity": 1, "operator": "",
+                "productionDate": "2000-01-01",
+                "expiryDate": (today + datetime.timedelta(days=days)).isoformat(),
+            })
+
+        # 空值不应命中任何效期筛选（旧实现的 date()/julianday() 返回 NULL）。
+        # 走 DB 层直接插入：handler 会校验日期非空。
+        self.ctx.db.add_new_reagent("EMPTY", "B", "2000-01-01", "", 1)
+
+        def names(expiry):
+            res = self.queries["inventory.page"]({
+                "pageSize": 100, "filters": {"expiry": expiry},
+            })
+            return sorted(r["name"] for r in res["rows"])
+
+        self.assertEqual(names("expired"), ["MINUS1", "MINUS10"])
+        self.assertEqual(names("attention"),
+                         ["DAY0", "DAY30", "MINUS1", "MINUS10"])
+        self.assertEqual(names("soon"), ["DAY0", "DAY30"])
+        self.assertEqual(names("near"), ["DAY31", "DAY90"])
+        self.assertEqual(names("valid"), ["DAY91"])
+
+    def test_inventory_shows_latest_record_remark(self):
+        self.ctx.db.add_new_reagent(
+            "备注库存", "B1", "2000-01-01", "2099-01-01", 0)
+        rid = self.ctx.db.get_reagent_details("备注库存", "B1")[0]
+        self.ctx.db.add_inbound(
+            rid, "备注库存", "B1", "2025-01-01 09:00:00:000", 5, "",
+            remark="早期备注")
+        self.ctx.db.add_inbound(
+            rid, "备注库存", "B1", "2025-02-01 09:00:00:000", 5, "",
+            remark="最新备注")
+
+        res = self.queries["inventory.page"]({"pageSize": 100})
+        row = next(r for r in res["rows"] if r["name"] == "备注库存")
+        self.assertEqual(row["remark"], "最新备注")
+
     def test_expiry_state_thresholds(self):
         """阈值必须与旧 UI 逐档一致。
 
@@ -466,76 +525,6 @@ class TestTimestampFormat(unittest.TestCase):
         self.assertEqual(ts[10], " ")
         self.assertEqual(ts[19], ":")
         self.assertTrue(ts[20:].isdigit())
-
-
-class TestNetworkClock(unittest.TestCase):
-    """出入库时间戳优先取网络时间，断网回退本机时间。"""
-
-    def tearDown(self):
-        clock.set_network_failure()
-
-    @staticmethod
-    def _parse(ts):
-        return datetime.datetime.strptime(ts[:19], "%Y-%m-%d %H:%M:%S")
-
-    def test_falls_back_to_system_time(self):
-        clock.set_network_failure("offline")
-        before = datetime.datetime.now()
-        parsed = self._parse(now_timestamp())
-        after = datetime.datetime.now()
-        self.assertGreaterEqual(parsed, before.replace(microsecond=0))
-        self.assertLessEqual(parsed, after)
-
-    def test_uses_network_offset(self):
-        real = datetime.datetime.now()
-        system_ms = int(real.timestamp() * 1000)
-        # 模拟本机慢 1 小时
-        clock.set_network_time(system_ms + 3600 * 1000, system_ms, "test")
-        parsed = self._parse(now_timestamp())
-        expected = real + datetime.timedelta(hours=1)
-        self.assertLess(abs((parsed - expected).total_seconds()), 5)
-
-    def test_failure_clears_offset(self):
-        now_ms = int(datetime.datetime.now().timestamp() * 1000)
-        clock.set_network_time(now_ms + 60000, now_ms, "test")
-        self.assertNotEqual(clock.offset_ms(), 0)
-        clock.set_network_failure("offline")
-        self.assertEqual(clock.offset_ms(), 0)
-
-    def test_clock_jump_follows_network_baseline(self):
-        """用户改完系统时间后立即入库，仍应按上次网络时间推进。"""
-        base_system_ms = 1_700_000_000_000
-        with mock.patch.object(clock.time, "monotonic", return_value=1000.0):
-            clock.set_network_time(
-                base_system_ms + 3600 * 1000, base_system_ms, "test")
-
-        # 10 秒后，用户把本机时钟又拨快了 2 小时
-        jumped_system = (base_system_ms + 7200 * 1000) / 1000.0
-        with mock.patch.object(clock.time, "monotonic", return_value=1010.0), \
-                mock.patch.object(clock.time, "time", return_value=jumped_system):
-            got = clock.current_datetime()
-
-        # 应按「网络基准 + 10 秒」得到时间，而不是刚改的本机时间
-        expected_ms = base_system_ms + 3600 * 1000 + 10 * 1000
-        self.assertLess(abs(got.timestamp() * 1000 - expected_ms), 1000)
-
-    def test_inbound_record_uses_network_time(self):
-        ctx = make_ctx()
-        handlers = build_action_handlers(ctx)
-        real = datetime.datetime.now()
-        system_ms = int(real.timestamp() * 1000)
-        clock.set_network_time(system_ms + 3600 * 1000, system_ms, "test")
-
-        handlers["inbound.submit"]({
-            "name": "网络时间试剂", "batch": "B1", "quantity": 3,
-            "operator": "", "productionDate": "2000-01-01",
-            "expiryDate": "2099-01-01",
-        })
-
-        ctx.db.cursor.execute("SELECT date FROM inbound")
-        parsed = self._parse(ctx.db.cursor.fetchone()[0])
-        expected = real + datetime.timedelta(hours=1)
-        self.assertLess(abs((parsed - expected).total_seconds()), 5)
 
 
 if __name__ == "__main__":

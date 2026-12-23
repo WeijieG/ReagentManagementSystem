@@ -48,6 +48,16 @@ window.RMS = window.RMS || {};
     // 界面风格：bright（明亮） / night（暗夜） / tech（科技）等
     style: 'bright',
 
+    // 动效等级：auto | high | medium | low | ultra。
+    // auto 时由系统版本/渲染模式和当前皮肤自动判断（见 resolveMotionLevel）。
+    motionLevel: 'auto',
+    effectiveMotion: 'medium',   // auto 解析后的实际档位，设置页展示用
+    renderMode: 'hardware',
+    win7: false,
+
+    // 界面缩放（1.0 = 100%），由 QWebEngineView.setZoomFactor 应用
+    scale: 1.0,
+
     // 出入库快捷键（单个字母/数字/F1–F12，空串表示未设置）
     shortcuts: { inbound: 'F2', outbound: 'F3' },
 
@@ -57,10 +67,6 @@ window.RMS = window.RMS || {};
     // 开库一致性自检：修复过的孤立名称 / 修不了的违例
     dbRepaired: [],
     dbIssues: [],
-
-    // 网络组件（socket/ssl）是否可用；不可用时仅"检查更新"受影响
-    networkOk: true,
-    networkError: '',
 
     // 库存页
     inventory: {
@@ -116,6 +122,8 @@ window.RMS = window.RMS || {};
     store.style = resolved.value;
     document.documentElement.setAttribute('data-style', resolved.style);
     document.documentElement.setAttribute('data-theme', resolved.theme);
+    // 换风格后 auto 档位的解析结果可能变化（见 resolveMotionLevel）
+    applyMotion();
   }
 
   function setStyle(style) {
@@ -124,6 +132,54 @@ window.RMS = window.RMS || {};
     bridge.call('style.set', { style: store.style }).catch(function (err) {
       console.warn('[style] 保存界面风格偏好失败:', err.message);
     });
+  }
+
+  /* ---------------- 动效等级 ----------------
+   * 五档：auto / high / medium / low / ultra，具体效果见 css/motion.css。
+   *
+   * auto 的判定依据：
+   *   - 系统是 Win7（后端检测，最可靠的信号）
+   *   - RenderMode=software
+   *   - 逻辑核心 <= 2 或设备内存 <= 2GB（Chromium 83 提供这两个值）
+   *
+   * 判定为低配时：明亮、科技这两套本身很轻的皮肤保持中级，其余皮肤
+   * （毛玻璃/滚动背景/大阴影）自动降到低级。需要连明亮/科技一起降级，
+   * 或想获得更强动效，直接在设置页选具体档位即可。
+   */
+  function resolveMotionLevel() {
+    if (store.motionLevel !== 'auto') { return store.motionLevel; }
+
+    var cores = navigator.hardwareConcurrency || 4;
+    var memory = navigator.deviceMemory || 4;
+    var lowEnd = store.win7 || store.renderMode === 'software'
+                 || cores <= 2 || memory <= 2;
+    if (!lowEnd) { return 'medium'; }
+
+    return (store.style === 'bright' || store.style === 'tech')
+      ? 'medium' : 'low';
+  }
+
+  function applyMotion() {
+    var level = resolveMotionLevel();
+    store.effectiveMotion = level;
+    document.documentElement.setAttribute('data-motion', level);
+  }
+
+  function setMotionLevel(level) {
+    var previous = store.motionLevel;
+    store.motionLevel = level || 'auto';
+    applyMotion();
+    bridge.call('motion.set', { level: store.motionLevel }).catch(function (err) {
+      store.motionLevel = previous;
+      applyMotion();
+      toast('error', '保存动效等级失败：' + err.message);
+    });
+  }
+
+  /* 兼容上一版的调用方（性能模式 on/off/auto） */
+  function setPerformanceMode(mode) {
+    var mapped = { on: 'low', off: 'medium', auto: 'auto' }[mode] || 'auto';
+    setMotionLevel(mapped);
   }
 
   /* ---------------- 快捷键 ---------------- */
@@ -185,18 +241,17 @@ window.RMS = window.RMS || {};
       }
       store.dbRepaired = info.dbRepaired || [];
       store.dbIssues = info.dbIssues || [];
-      store.networkOk = info.networkOk !== false;
-      store.networkError = info.networkError || '';
+      store.renderMode = info.renderMode || 'hardware';
+      store.win7 = !!info.win7;
+      // motionLevel 是当前后端的字段；performanceMode 用于兼容旧后端，
+      // 新后端始终会同时给出 motionLevel。
+      store.motionLevel = info.motionLevel
+        || { on: 'low', off: 'medium' }[info.performanceMode]
+        || 'auto';
+      store.scale = Number(info.scale) || 1.0;
+      applyMotion();
       applyStyle(info.style || 'light');
       store.ready = true;
-
-      // 网络组件坏掉只影响"检查更新"，不影响库存与出入库 ——
-      // 说明清楚，别让用户以为整个程序有问题
-      if (!store.networkOk) {
-        toast('warning',
-          '网络组件不可用，「检查更新」会失败。库存、出入库、导出等核心功能不受影响。' +
-          '程序目录下的 network-error.txt 记录了详细信息。', 12000);
-      }
 
       // 老库自检结果要让用户看见，而不是等他写数据时才撞上报错
       if (store.dbIssues.length) {
@@ -229,6 +284,8 @@ window.RMS = window.RMS || {};
   RMS.styles = STYLES;
   RMS.bootstrap = bootstrap;
   RMS.setStyle = setStyle;
+  RMS.setMotionLevel = setMotionLevel;
+  RMS.setPerformanceMode = setPerformanceMode;   // 兼容旧调用
   RMS.setShortcut = setShortcut;
   RMS.shortcutFromEvent = shortcutFromEvent;
   RMS.toast = toast;

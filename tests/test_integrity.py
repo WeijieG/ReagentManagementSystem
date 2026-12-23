@@ -175,5 +175,71 @@ class TestRealHashCalculation(unittest.TestCase):
                 )
 
 
+class TestMotionLevels(unittest.TestCase):
+    """动效等级与上一版性能模式的迁移。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="rms-motion-")
+        self._user_data = paths.USER_DATA_FILE
+        paths.USER_DATA_FILE = os.path.join(self.tmp, "userData.ini")
+
+    def tearDown(self):
+        paths.USER_DATA_FILE = self._user_data
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_user_data(self, text):
+        with open(paths.USER_DATA_FILE, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_default_is_auto(self):
+        self.assertEqual(integrity.get_motion_level(), "auto")
+
+    def test_roundtrip_all_levels(self):
+        for level in ("high", "medium", "low", "ultra", "auto"):
+            integrity.set_motion_level(level)
+            self.assertEqual(integrity.get_motion_level(), level)
+
+    def test_invalid_level_rejected(self):
+        with self.assertRaises(ValueError):
+            integrity.set_motion_level("bogus")
+
+    def test_legacy_performance_mode_migrates(self):
+        """上一版只有 auto/on/off：on → 低级，off → 中级。"""
+        cases = {"on": "low", "off": "medium", "auto": "auto"}
+        for legacy, expected in cases.items():
+            self.write_user_data(f"[UI]\nPerformanceMode = {legacy}\n")
+            self.assertEqual(integrity.get_motion_level(), expected)
+
+    def test_motion_level_wins_over_legacy(self):
+        self.write_user_data("[UI]\nPerformanceMode = on\nMotionLevel = high\n")
+        self.assertEqual(integrity.get_motion_level(), "high")
+
+
+class TestUiScale(unittest.TestCase):
+    """界面缩放的读写与范围校验。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="rms-scale-")
+        self._user_data = paths.USER_DATA_FILE
+        paths.USER_DATA_FILE = os.path.join(self.tmp, "userData.ini")
+
+    def tearDown(self):
+        paths.USER_DATA_FILE = self._user_data
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_default_is_100_percent(self):
+        self.assertEqual(integrity.get_ui_scale(), 1.0)
+
+    def test_roundtrip(self):
+        for scale in (0.8, 0.9, 1.0, 1.1, 1.25, 1.5):
+            integrity.set_ui_scale(scale)
+            self.assertEqual(integrity.get_ui_scale(), scale)
+
+    def test_invalid_values_rejected(self):
+        for scale in (0.5, 2.5, "abc"):
+            with self.assertRaises(ValueError):
+                integrity.set_ui_scale(scale)
+
+
 if __name__ == "__main__":
     unittest.main()

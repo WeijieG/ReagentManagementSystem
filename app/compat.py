@@ -35,6 +35,19 @@ DLL_DIRECTORY_SHIM_ACTIVE = False
 DLL_DIRECTORY_SHIM_REASON = ""
 
 
+def is_windows_7():
+    """当前系统是否为 Windows 7（含 Server 2008 R2 的 6.1 内核）。
+
+    非 Windows 或取版本失败时返回 False。前端据此自动启用低开销渲染：
+    Win7 目标机多为老显卡，QtWebEngine 在上面绘制毛玻璃、大阴影和
+    跟随滚动的背景非常吃力。
+    """
+    try:
+        return tuple(sys.getwindowsversion()[:2]) == (6, 1)
+    except Exception:
+        return False
+
+
 def _probe_native_support():
     """探测本机的 AddDllDirectory 是否可用。"""
     if not hasattr(os, "add_dll_directory"):

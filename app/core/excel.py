@@ -11,10 +11,9 @@
 这样后台线程可以只承担写盘，避免 SQLite 连接跨线程。
 """
 
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font
-from openpyxl.utils import get_column_letter
-
+# openpyxl 刻意不在模块级导入：它只在导出时才会用到，却要拉起一个不小的
+# 纯 Python 包。程序启动时 handlers 会把本模块导入一遍，放在这里会让
+# Win7 老机器每次启动都白等几百毫秒。真正写盘时再导入即可。
 HEADERS = [
     "试剂名称", "试剂批号", "历史结余", "入库日期", "入库数量",
     "出库日期", "出库数量", "操作后库存", "周期结余", "库存校验",
@@ -162,6 +161,11 @@ def collect_export_rows(db, start_date, end_date):
 
 def write_workbook(excel_data, file_path):
     """把 collect_export_rows 的结果写成 xlsx 并应用样式与合并。"""
+    # 按需导入，避免拖慢程序启动（见文件头说明）
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+    from openpyxl.utils import get_column_letter
+
     wb = Workbook()
     ws = wb.active
     ws.title = SHEET_TITLE

@@ -9,18 +9,19 @@
 对话框关闭后由父窗口回头调 refresh_widget() 的耦合写法。
 """
 
+import datetime
+
 from ..bridge import BridgeError, ErrorCode
-from ..core import clock, integrity, version as version_mod
+from ..core import integrity
 
 
 def now_timestamp():
     """与旧实现一致的记录时间戳格式：yyyy-MM-dd HH:mm:ss:zzz
 
-    时间取 clock.current_datetime()：联网校时成功时使用网络时间，
-    断网或校时失败时自动回退本机时间。毫秒为 3 位，与旧实现的
-    QDateTime.toString("yyyy-MM-dd HH:mm:ss:zzz") 对齐。
+    程序完全离线运行，时间一律取本机系统时间。
+    毫秒为 3 位，与旧实现的 QDateTime.toString("yyyy-MM-dd HH:mm:ss:zzz") 对齐。
     """
-    now = clock.current_datetime()
+    now = datetime.datetime.now()
     return now.strftime("%Y-%m-%d %H:%M:%S:") + f"{now.microsecond // 1000:03d}"
 
 
@@ -61,6 +62,34 @@ def build_action_handlers(ctx):
             raise BridgeError(ErrorCode.VALIDATION, f"不支持的界面风格: {style}")
         integrity.set_ui_style(style)
         return {"style": style}
+
+    def motion_set(payload):
+        level = (payload.get("level") or "auto").strip().lower()
+        if level not in integrity.MOTION_LEVELS:
+            raise BridgeError(ErrorCode.VALIDATION, f"不支持的动效等级: {level}")
+        integrity.set_motion_level(level)
+        return {"level": level}
+
+    def performance_set(payload):
+        """兼容上一版的性能模式接口，映射到动效等级。"""
+        mode = (payload.get("mode") or "auto").strip().lower()
+        if mode not in integrity.PERFORMANCE_MODES:
+            raise BridgeError(ErrorCode.VALIDATION, f"不支持的性能模式: {mode}")
+        integrity.set_performance_mode(mode)
+        return {"mode": mode, "level": integrity.get_motion_level()}
+
+    def app_scale_set(payload):
+        try:
+            scale = float(payload.get("scale"))
+        except (TypeError, ValueError):
+            raise BridgeError(ErrorCode.VALIDATION, "界面缩放参数无效")
+        try:
+            integrity.set_ui_scale(scale)
+        except ValueError as e:
+            raise BridgeError(ErrorCode.VALIDATION, str(e))
+        scale = integrity.get_ui_scale()
+        ctx.ui.set_zoom(scale)
+        return {"scale": scale}
 
     def shortcuts_set(payload):
         inbound = (payload.get("inbound") or "").strip().upper()
@@ -142,6 +171,7 @@ def build_action_handlers(ctx):
         batch = _require(payload, "batch", "批号")
         quantity = _positive_int(payload, "quantity", "数量")
         operator = (payload.get("operator") or "").strip()
+        remark = (payload.get("remark") or "").strip()
         gtin = (payload.get("gtin") or "").strip() or None
         qrcode = (payload.get("qrcode") or "").strip() or None
         production_date = _require(payload, "productionDate", "生产日期")
@@ -164,7 +194,7 @@ def build_action_handlers(ctx):
             reagent_id = detail[0]
 
         db.add_inbound(reagent_id, name, batch, now_timestamp(),
-                       quantity, operator, gtin)
+                       quantity, operator, gtin, remark=remark)
 
         notify_changed("reagents", "inbound", "reagent_names")
         return {"name": name, "batch": batch, "quantity": quantity}
@@ -177,6 +207,7 @@ def build_action_handlers(ctx):
         batch = _require(payload, "batch", "批号")
         quantity = _positive_int(payload, "quantity", "数量")
         operator = (payload.get("operator") or "").strip()
+        remark = (payload.get("remark") or "").strip()
 
         detail = db.get_reagent_details(name, batch)
         if not detail:
@@ -184,6 +215,7 @@ def build_action_handlers(ctx):
 
         success, message = db.add_outbound(
             detail[0], name, batch, now_timestamp(), quantity, operator,
+            remark=remark,
         )
         if not success:
             # 「库存不足」是业务拒绝，不是系统故障
@@ -194,6 +226,9 @@ def build_action_handlers(ctx):
 
     return {
         "style.set": style_set,
+        "app.scale.set": app_scale_set,
+        "motion.set": motion_set,
+        "performance.set": performance_set,
         "shortcuts.set": shortcuts_set,
         "disclaimer.accept": disclaimer_accept,
         "app.quit": app_quit,
